@@ -60,3 +60,7 @@ reason = "The new time trial record's relic turns on the results like the pause 
 [[concern]]
 name = "99-native-menus"
 reason = "The pause's picture keeps the whole frame's width (NW_PAUSE_FRAME) and its proportions (NW_PAUSE_UV) behind NuWorld's own pause menu, with [game] native_menus, and the renderer never skips the frame that takes it (NW_KEEP_FRAME)."
+
+[[concern]]
+name = "99-web-calls"
+reason = "The AI scripts' functions are called with the parameters they take, which WebAssembly requires (NW_LOOSE_CALL)."

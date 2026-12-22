@@ -11,6 +11,46 @@
 #define NW_GLAPI
 #endif
 
+#ifdef __EMSCRIPTEN__
+/* WebGL 2, called without the pointers: OpenGL ES 3.0. */
+#include "web/glcache.h"
+
+#define GL_LINE 0x1B01
+#define GL_FILL 0x1B02
+#define GL_DEBUG_OUTPUT 0x92E0
+#define GL_DEBUG_OUTPUT_SYNCHRONOUS 0x8242
+#define GL_DEBUG_TYPE_ERROR 0x824C
+#define GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR 0x824E
+#define GL_DEBUG_SEVERITY_HIGH 0x9146
+#define GL_DEBUG_SEVERITY_MEDIUM 0x9147
+#define GL_DEBUG_SEVERITY_NOTIFICATION 0x826B
+
+#define NW_GLSL_HEADER \
+    "#version 300 es\n" \
+    "precision highp float;\n" \
+    "precision highp int;\n" \
+    "precision highp sampler2D;\n" \
+    "precision highp usampler2D;\n" \
+    "#define arrayf sampler2D\n" \
+    "#define nw_texel(a, i) texelFetch(a, ivec2((i) & 1023, (i) >> 10), 0)\n"
+
+static inline void glClearDepth(double depth)
+{
+    glClearDepthf((GLfloat)depth);
+}
+
+/* No wireframe. */
+static inline void glPolygonMode(GLenum face, GLenum mode)
+{
+    (void)face;
+    (void)mode;
+}
+#else
+#define NW_GLSL_HEADER \
+    "#version 330 core\n" \
+    "#define arrayf samplerBuffer\n" \
+    "#define nw_texel(a, i) texelFetch(a, i)\n"
+
 typedef unsigned int GLenum;
 typedef unsigned int GLbitfield;
 typedef unsigned int GLuint;
@@ -299,6 +339,19 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glRenderbufferStorageMultisample nw_glRenderbufferStorageMultisample
 #define glFramebufferRenderbuffer nw_glFramebufferRenderbuffer
 #define glBlitFramebuffer nw_glBlitFramebuffer
+#endif
+
+/* An array the shaders read with nw_texel(): a buffer texture, in WebGL 2 (which has none) a 2D one, its rows full. */
+#define NW_GL_ARRAY_WIDTH 1024
+typedef struct NwGlArray {
+    GLuint buf, tex; /* buf 0 in WebGL 2 */
+    GLsizei rows;
+} NwGlArray;
+
+/* On the active texture unit, whose binding it stays; format GL_RGBA32F or GL_R32F, count texels. */
+void nw_gl_array_upload(NwGlArray *a, GLenum format, const void *data, size_t count, GLenum usage);
+void nw_gl_array_bind(const NwGlArray *a);
+void nw_gl_array_free(NwGlArray *a);
 
 /* Needs a current GL context. */
 bool nw_gl_load(void);

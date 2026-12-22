@@ -499,6 +499,16 @@ static void test_import(void)
     CHECK_FAILS(nw_extract_disc(&disc, &iso, t.known, root, cancel_cb, &limit), "cancelled");
     CHECK(!exists(AT("disc.partial")) && exists(AT("disc/OLD.TXT")));
     SDL_RemovePath(AT("disc/OLD.TXT"));
+
+    /* In place, a failure leaves no disc at all. */
+    nw_extract_in_place(true);
+    CHECK_FAILS(nw_extract_disc(&disc, &iso, t.known, root, cancel_cb, &limit), "cancelled");
+    CHECK(!nw_extract_has_disc(root) && !exists(AT("disc")));
+    CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL) && nw_extract_has_disc(root));
+    CHECK(nw_extract_verify(root, &t.m, NULL, NULL));
+    SDL_SaveFile(AT("disc/OLD.TXT"), "old", 3);
+    CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL) && !exists(AT("disc/OLD.TXT")));
+    nw_extract_in_place(false);
 #ifdef SDL_PLATFORM_WINDOWS
     /* A file held open in disc/ blocks the swap: the import fails cleanly and keeps the old disc/. */
     SDL_IOStream *held = SDL_IOFromFile(AT("disc/SYSTEM.CNF"), "rb");

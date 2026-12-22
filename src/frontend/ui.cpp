@@ -4,6 +4,10 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 
+#ifdef __EMSCRIPTEN__
+extern "C" void nw_glc_forget(void); /* web/glcache.h */
+#endif
+
 #define NW_UI_FONT_SIZE 20.0f
 #define NW_UI_COMPACT_FONT_SIZE 22.0f
 
@@ -101,7 +105,12 @@ bool nw_ui_init(NwPlatform *p, bool compact)
         ImGui::DestroyContext();
         return SDL_SetError("Dear ImGui could not start");
     }
-    if (!ImGui_ImplOpenGL3_Init("#version 330 core")) {
+#ifdef __EMSCRIPTEN__
+    const char *glsl = "#version 300 es";
+#else
+    const char *glsl = "#version 330 core";
+#endif
+    if (!ImGui_ImplOpenGL3_Init(glsl)) {
         ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
         return SDL_SetError("Dear ImGui could not start OpenGL");
@@ -115,6 +124,11 @@ void nw_ui_shutdown(void)
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     nw_ui_window = NULL;
+}
+
+void nw_ui_restore(void)
+{
+    ImGui_ImplOpenGL3_DestroyDeviceObjects();
 }
 
 void nw_ui_event(const SDL_Event *e)
@@ -139,6 +153,9 @@ void nw_ui_end(void)
 {
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef __EMSCRIPTEN__
+    nw_glc_forget();
+#endif
 }
 
 void nw_ui_push_font(NwUiFont font, float scale)

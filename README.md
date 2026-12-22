@@ -132,6 +132,8 @@ cmake --preset release
 cmake --build --preset release
 ```
 
+The browser version: [README_WEB.md](README_WEB.md).
+
 ## Credits
 
 - [Kenney](https://kenney.nl) Input Prompts (CC0)

@@ -534,6 +534,11 @@ static void open_rows(void)
                         : r[i].shown == NW_MENU_PLAY     ? v.f.play
                                                          : true;
             CHECK_ROW(&r[i], nw_row_open(&r[i], &v, counted) == (open && !(counted && r[i].run == NW_RUN_FIXED)));
+            bool page = i == NW_ROW_WINDOW || i == NW_ROW_RESOLUTION || i == NW_ROW_VSYNC ||
+                        i == NW_ROW_GRAPHICS_CARD || i == NW_ROW_DISCORD || i == NW_ROW_UPDATES;
+            v.f.in_page = true;
+            CHECK_ROW(&r[i], nw_row_open(&r[i], &v, false) == (open && !page));
+            v.f.in_page = false;
         }
     }
 }

@@ -11,7 +11,10 @@
 #define NW_DISC_DIR "disc"
 #define NW_DISC_STAMP ".nuworld-disc"
 
-/* An existing disc/ is only replaced on success; a failure leaves no disc.partial/. */
+/* For file systems that rename no folder (a browser's): the next extractions fill disc/ itself, its stamp last. */
+void nw_extract_in_place(bool on);
+
+/* An existing disc/ is only replaced on success, unless in place; a failure leaves no disc.partial/. */
 const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
                                   NwProgressFn progress, void *user);
 

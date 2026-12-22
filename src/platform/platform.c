@@ -1,8 +1,16 @@
 #include "platform/platform.h"
 
+#include <stdio.h>
+
 #include "app.h"
 #include "gfx/gl.h"
 #include "platform/log.h"
+
+#ifdef __EMSCRIPTEN__
+#define NW_GL_NEEDED "WebGL 2 is required"
+#else
+#define NW_GL_NEEDED "OpenGL 3.3 is required"
+#endif
 
 static bool nw_platform_debug;
 
@@ -11,7 +19,17 @@ static void nw_platform_fail(const char *what)
     char msg[512];
     SDL_snprintf(msg, sizeof(msg), "%s:\n%s", what, SDL_GetError());
     nw_log_error(NW_LOG_APP, "%s", msg);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, NW_APP_NAME, msg, NULL);
+    nw_platform_alert(msg, NULL);
+}
+
+void nw_platform_alert(const char *msg, SDL_Window *window)
+{
+#ifdef __EMSCRIPTEN__
+    (void)window;
+    fprintf(stderr, NW_APP_NAME ": %s\n", msg); /* the page shows it */
+#else
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, NW_APP_NAME, msg, window);
+#endif
 }
 
 void nw_platform_gl_debug(bool on)
@@ -87,8 +105,13 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
     }
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+#ifdef __EMSCRIPTEN__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
@@ -107,7 +130,7 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
 
     p->gl = SDL_GL_CreateContext(p->window);
     if (!p->gl) {
-        nw_platform_fail("OpenGL 3.3 is required");
+        nw_platform_fail(NW_GL_NEEDED);
         nw_platform_shutdown(p);
         return false;
     }

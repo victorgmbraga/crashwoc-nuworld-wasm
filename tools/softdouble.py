@@ -36,6 +36,32 @@ HELPER_DECLS = {
     "nw_fpu_div": "float @nw_fpu_div(float, float)",
     "nw_fpu_sqrt": "float @nw_fpu_sqrt(float)",
 }
+# WebAssembly has no rounding mode: what MXCSR does to the remaining singles on x86, toward zero and without denormals.
+WASM_HELPERS = {
+    ("fmul", "f32"): ("nw_rz_mul", 2),
+    ("sitofp", "f32.i32"): ("nw_rz_s32", 1),
+    ("uitofp", "f32.i32"): ("nw_rz_u32", 1),
+}
+# The VU0's: no guard bits (nw_fpu_add's), the division toward zero.
+WASM_VU0_HELPERS = {
+    ("fadd", "f32"): ("nw_rz_add", 2),
+    ("fsub", "f32"): ("nw_rz_sub", 2),
+    ("fdiv", "f32"): ("nw_rz_div", 2),
+    ("sqrt", "f32"): ("nw_rz_sqrt", 1),
+}
+HELPER_DECLS |= {
+    "nw_rz_add": "float @nw_rz_add(float, float)",
+    "nw_rz_sub": "float @nw_rz_sub(float, float)",
+    "nw_rz_mul": "float @nw_rz_mul(float, float)",
+    "nw_rz_div": "float @nw_rz_div(float, float)",
+    "nw_rz_sqrt": "float @nw_rz_sqrt(float)",
+    "nw_rz_s32": "float @nw_rz_s32(i32)",
+    "nw_rz_u32": "float @nw_rz_u32(i32)",
+}
+WASM_TRIPLE = re.compile(r'^target triple = "wasm', re.M)
+WASM_SINGLE = {"fadd", "fsub", "fmul", "fdiv", "sqrt", "fma", "fmuladd", "sitofp", "uitofp"}
+WASM_PLAIN = re.compile(r"=\s*fmul\b[^=]*\bfloat\b|=\s*[su]itofp\s+i32\b.*\bto float\b")
+EXACT_SMALL = re.compile(r"f32\.i(1|8|16)$")
 # Exact in any rounding.
 EXACT = {"fpext", "fcmp", "fcmps", "fptosi", "fptoui", "floor", "ceil", "trunc", "round", "roundeven", "maxnum",
          "minnum", "maximum", "minimum", "lround", "llround"}
@@ -80,12 +106,16 @@ def operands(text: str, start: int) -> tuple[list[str], int]:
     raise Unsupported("unterminated call")
 
 
-def rewrite_line(line: str, fn: str, used: set[str], fpu: bool = True) -> str:
+def rewrite_line(line: str, fn: str, used: set[str], fpu: bool = True, wasm: bool = False) -> str:
     out, pos = [], 0
     for m in CONSTRAINED.finditer(line):
         op, over = m.group(1), m.group(2)
         helper = HELPERS.get((op, over))
-        if helper is not None and over == "f32" and not fpu:
+        if wasm:
+            helper = WASM_HELPERS.get((op, over)) or (not fpu and WASM_VU0_HELPERS.get((op, over))) or helper
+            if helper is None and op in WASM_SINGLE and "f32" in over and not EXACT_SMALL.search(over):
+                raise Unsupported(f"{fn}: no EE float for {op}.{over}")
+        elif helper is not None and over == "f32" and not fpu:
             continue
         if helper is None:
             if fpu and op in FPU and over.endswith("f32"):
@@ -103,10 +133,109 @@ def rewrite_line(line: str, fn: str, used: set[str], fpu: bool = True) -> str:
     return "".join(out)
 
 
-def rewrite(ir: str, fpu: bool = True) -> str:
+LOOSE = Path(__file__).resolve().parent.parent / "src" / "web" / "loose.c"
+LOOSE_ENTRY = re.compile(r"^NW_LOOSE(?:_NONE)?\((?:(\w+), )?(\w+),\s*\(([^)]*)\)", re.M)
+LOOSE_VARIADIC = re.compile(r"^NW_LOOSE_VARIADIC\((\w+), (\w+)\)", re.M)
+LOOSE_TYPES = {"void": "void", "int": "i32", "float": "float", "double": "double"}
+DECLARE = re.compile(r"^declare (?:[\w()]+ )*?(void|i1|i8|i16|i32|i64|ptr|float|double) @([\w.$]+)\((.*?)\)")
+CALL_SIGNATURE = r"\bcall (?:[\w()]+ )*?(void|i1|i8|i16|i32|ptr|float|double)(?: \([^()]*\))? @{}\("
+
+
+def loose_calls() -> dict[str, tuple[str, list[str]]]:
+    """Functions retail calls through a prototype WebAssembly refuses: the signature of those calls."""
+    out = {}
+    for ret, name, params in LOOSE_ENTRY.findall(LOOSE.read_text(encoding="utf-8")):
+        types = [] if params == "void" else [LOOSE_TYPES[p.split()[0]] for p in params.split(",")]
+        out[name] = LOOSE_TYPES[ret or "int"], types
+    return out
+
+
+def loose_results() -> dict[str, str]:
+    """Variadic functions retail declares with no result, which their definition has."""
+    return {name: LOOSE_TYPES[ret] for name, ret in LOOSE_VARIADIC.findall(LOOSE.read_text(encoding="utf-8"))}
+
+
+def value_type(arg: str) -> str:
+    kind = arg.split()[0]
+    return "i32" if kind in ("ptr", "i1", "i8", "i16") else kind
+
+
+def give_results(lines: list[str], results: dict[str, str]) -> None:
+    """Rewrites in place the calls to variadic functions that ignore the result by declaring none."""
+    for name, ret in results.items():
+        call = re.compile(rf"^(\s*)((?:tail |notail |musttail )?call (?:[\w()]+ )*?)void( \([^()]*\.\.\.\) @{re.escape(name)}\()")
+        for i, line in enumerate(lines):
+            if line.startswith("declare ") and f"@{name}(" in line:
+                lines[i] = line.replace(f"void @{name}(", f"{ret} @{name}(")
+            else:
+                lines[i] = call.sub(rf"\1%nw.loose{i} = \2{ret}\3", line)
+
+
+def redirect_loose(lines: list[str], defined: set[str], loose: dict[str, tuple[str, list[str]]]) -> None:
+    """Rewrites in place the calls made with a loose signature to src/web/loose.c's adapters."""
+    names = {m.group(2) for line in lines if (m := DECLARE.match(line))} & loose.keys() - defined
+    added = {}
+    for name in names:
+        if f"nw_loose_{name}" in defined:
+            continue
+        ret, params = loose[name]
+        call = re.compile(CALL_SIGNATURE.format(re.escape(name)))
+        for i, line in enumerate(lines):
+            m = call.search(line)
+            if m is None:
+                continue
+            args, _end = operands(line, m.end() - 1)
+            types = [value_type(a) for a in args if a]
+            if types == params and value_type(m.group(1)) == ret:
+                lines[i] = (line[:m.start()] + re.sub(r" \([^()]*\) @", " @", m.group(0)).replace(f"@{name}(", f"@nw_loose_{name}(")
+                            + line[m.end():])
+                added[name] = f"declare {m.group(1)} @nw_loose_{name}({', '.join(a.split()[0] for a in args if a)})"
+    lines += added.values()
+
+
+CONSTRAINED_CALL = re.compile(r"^(\s*)(%[\w.]+) = (?:tail |notail )?call (?:\w+ )*?(\S+) "
+                              r"@llvm\.experimental\.constrained\.(\w+)\.[\w.]+\(")
+WASM_CASTS = {"fpext": "fpext", "sitofp": "sitofp", "uitofp": "uitofp", "fptrunc": "fptrunc"}
+WASM_CALLS = {"floor", "ceil", "trunc", "round", "maxnum", "minnum"}
+
+
+def wasm_plain(line: str, fn: str) -> str:
+    """An exact constrained operation as a plain one: LLVM's wasm backend does not select them all, and wasm neither
+    traps nor rounds otherwise. Conversions below 32 bits and to unsigned wrap as x86's do."""
+    m = CONSTRAINED_CALL.match(line)
+    if m is None:
+        raise Unsupported(f"{fn}: no plain form for {line.strip()}")
+    indent, name, ret, op = m.groups()
+    args, end = operands(line, m.end() - 1)
+    dbg = re.search(r", !dbg !\d+", line[end:])
+    tail = dbg.group(0) if dbg else ""
+    if op in ("fcmp", "fcmps"):
+        pred = re.fullmatch(r'metadata !"(\w+)"', args[2]).group(1)
+        return f"{indent}{name} = fcmp {pred} {args[0]}, {args[1].split()[-1]}{tail}"
+    if op in WASM_CASTS:
+        return f"{indent}{name} = {WASM_CASTS[op]} {args[0]} to {ret}{tail}"
+    if op in ("fptosi", "fptoui") and ret in ("i8", "i16", "i32", "i64"):
+        wide = "i64" if ret == "i64" or (op, ret) == ("fptoui", "i32") else "i32"
+        if wide == ret:
+            return f"{indent}{name} = {op} {args[0]} to {ret}{tail}"
+        return (f"{indent}%nw.{name[1:]} = fptosi {args[0]} to {wide}{tail}\n"
+                f"{indent}{name} = trunc {wide} %nw.{name[1:]} to {ret}{tail}")
+    if op == "lround":
+        kind = {"float": "f32", "double": "f64"}[args[0].split()[0]]
+        return f"{indent}{name} = call {ret} @llvm.lround.{ret}.{kind}({args[0]}){tail}"
+    if op in WASM_CALLS:
+        kind = args[0].split()[0]
+        n = 2 if op in ("maxnum", "minnum") else 1
+        suffix = {"float": "f32", "double": "f64"}[kind]
+        return f"{indent}{name} = call {ret} @llvm.{op}.{suffix}({', '.join(args[:n])}){tail}"
+    raise Unsupported(f"{fn}: no plain form for {op}")
+
+
+def rewrite(ir: str, fpu: bool = True, host_libm: bool = True) -> str:
     lines = ir.split("\n")
     defined = {m.group(1) for line in lines if (m := DEFINE.match(line))}
     used: set[str] = set()
+    wasm = WASM_TRIPLE.search(ir) is not None
     fn = None
     for i, line in enumerate(lines):
         if m := DEFINE.match(line):
@@ -116,18 +245,26 @@ def rewrite(ir: str, fpu: bool = True) -> str:
         elif fn is not None:
             if PLAIN.search(line) or LIBM.search(line):
                 raise Unsupported(f"{fn}: no software double for {line.strip()}")
-            if fpu and PLAIN_FLOAT.search(line):
+            if (fpu or wasm) and PLAIN_FLOAT.search(line) or wasm and WASM_PLAIN.search(line):
                 raise Unsupported(f"{fn}: no EE float for {line.strip()}")
             if fpu and SQRT in line:
                 lines[i] = line = line.replace(SQRT, "@nw_fpu_sqrt(")
                 used.add("nw_fpu_sqrt")
+            elif wasm and SQRT in line:
+                lines[i] = line = line.replace(SQRT, "@nw_rz_sqrt(")
+                used.add("nw_rz_sqrt")
             if "@llvm.experimental.constrained." in line:
-                lines[i] = line = rewrite_line(line, fn, used, fpu)
-        if "@" in line:
+                lines[i] = line = rewrite_line(line, fn, used, fpu, wasm)
+                if wasm and "@llvm.experimental.constrained." in line:
+                    lines[i] = line = wasm_plain(line, fn)
+        if "@" in line and host_libm:
             host = HOST_REF.sub(lambda h: h.group(0) if h.group(1) in defined else "@nw_host_" + h.group(1), line)
             if host != line and line.startswith("declare dllimport "):
                 host = "declare " + host[len("declare dllimport "):]
             lines[i] = host
+    if wasm:
+        redirect_loose(lines, defined, loose_calls())
+        give_results(lines, loose_results())
     declared = {m.group(1) for line in lines if (m := re.match(r"declare\b[^@]*@([\w.$]+)\(", line))}
     lines += [f"declare {HELPER_DECLS[n]}" for n in sorted(used - declared)]
     return "\n".join(lines)
@@ -146,8 +283,11 @@ def split(args: list[str]) -> tuple[str, str]:
 
 
 def main(argv: list[str]) -> int:
+    # A test's own arithmetic: toward zero as the game thread's, not the EE's, and the C library's functions.
+    test = argv[:1] == ["--test"]
+    argv = argv[test:]
     if len(argv) < 2:
-        raise SystemExit("usage: softdouble.py <clang> <args...> -o <obj> -c <src>")
+        raise SystemExit("usage: softdouble.py [--test] <clang> <args...> -o <obj> -c <src>")
     cc, args = argv[0], argv[1:]
     obj, src = split(args)
     ll = Path(obj + ".ll")
@@ -163,14 +303,14 @@ def main(argv: list[str]) -> int:
     if r.returncode:
         return r.returncode
     try:
-        ll.write_text(rewrite(ll.read_text(encoding="utf-8"), not VU0.search(Path(src).name)), encoding="utf-8",
-                      newline="\n")
+        ll.write_text(rewrite(ll.read_text(encoding="utf-8"), not test and not VU0.search(Path(src).name), not test),
+                      encoding="utf-8", newline="\n")
     except Unsupported as e:
         print(f"{src}: softdouble: {e}", file=sys.stderr)
         return 1
     opt = [a for a in args if re.fullmatch(r"-O[0-3sz]?", a)][-1:]
-    codegen = [a for a in args if a.startswith(("-m", "--target", "-ffunction-sections", "-fdata-sections"))
-               or a in ("-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-pic", "-fno-pie")]
+    codegen = [a for a in args if a.startswith(("-m", "--target", "-ffunction-sections", "-fdata-sections", "-sSUPPORT"))
+               or a in ("-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-pic", "-fno-pie", "-pthread")]
     r = subprocess.run([cc, *opt, *codegen, "-Wno-unused-command-line-argument", "-Xclang", "-disable-llvm-passes",
                         "-c", str(ll), "-o", obj])
     if r.returncode == 0:

@@ -12,6 +12,7 @@
 #include "platform/input.h"
 #include "port/nameentry.h"
 #include "port/padscript.h"
+#include "web/web.h"
 
 static int failures;
 
@@ -962,6 +963,23 @@ static void test_only_the_page(void)
     hands_off();
 }
 
+#ifdef __EMSCRIPTEN__
+void nw_web_set_touch(int buttons, int stick);
+
+static void test_touch(void)
+{
+    NwPadInput in = idle;
+    in.buttons = NW_PAD_UP;
+    nw_web_set_touch(NW_PAD_CROSS, 0x10000 | 0x20 << 8 | 0xE0);
+    nw_web_touch(&in);
+    CHECK(in.buttons == (NW_PAD_UP | NW_PAD_CROSS) && in.lx == 0xE0 && in.ly == 0x20 && in.rx == 0x80);
+    in = idle;
+    nw_web_set_touch(0, 0);
+    nw_web_touch(&in);
+    CHECK(in.buttons == 0 && in.lx == 0x80 && in.ly == 0x80);
+}
+#endif
+
 static void test_script(void)
 {
     struct nupadframe_s f;
@@ -1117,6 +1135,9 @@ int main(void)
     test_name_entry();
     test_only_the_page();
     test_script();
+#ifdef __EMSCRIPTEN__
+    test_touch();
+#endif
     if (failures) {
         fprintf(stderr, "test_pad: %d check(s) failed\n", failures);
         return 1;

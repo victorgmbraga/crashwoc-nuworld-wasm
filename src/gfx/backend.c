@@ -49,8 +49,8 @@ static struct {
     uint32_t jobcap;
     GLuint rect_vao, rect_vbo, rect_ibo;
     GLuint ot_ibo;
-    GLuint pool, pool_tex;               /* joint palettes, a texture buffer on unit 3 */
-    GLuint weights, weights_tex;         /* blend-shape weights, on unit 4 */
+    NwGlArray pool;                      /* joint palettes, on unit 3 */
+    NwGlArray weights;                   /* blend-shape weights, on unit 4 */
     GLuint verts_vao, verts_vbo;
     GLuint ptl_vao, ptl_vbo;
     NwVifVertex *rect_verts;
@@ -75,6 +75,14 @@ static struct {
     int sil_level[NW_BE_SILHOUETTES];
     uint32_t nsil;
 } nw_be;
+
+#ifdef __EMSCRIPTEN__
+/* The upload jobs whose objects are not freed: a browser may take the GPU away at any time, with everything on it. */
+static struct {
+    NwGpuJob *jobs;
+    uint32_t count, cap;
+} nw_be_live;
+#endif
 
 static const NwVuMaterial nw_be_default = { { 0 }, { 0 }, { 0 }, NULL, { .ztst = 2 }, NULL, NULL };
 
@@ -117,7 +125,7 @@ static void nw_be_screenshot(void *user)
 
 
 static const char nw_be_present_vs[] =
-    "#version 330 core\n"
+    NW_GLSL_HEADER
     "uniform vec4 u_rect;\n"
     "out vec2 v_pos;\n"
     "void main()\n"
@@ -128,7 +136,7 @@ static const char nw_be_present_vs[] =
     "}\n";
 
 static const char nw_be_present_fs[] =
-    "#version 330 core\n"
+    NW_GLSL_HEADER
     "uniform sampler2D u_surf;\n"
     "uniform vec4 u_rect;\n"
     "uniform int u_level;\n"
@@ -185,6 +193,9 @@ static bool nw_be_present_init(void)
 
 bool nw_backend_init(void)
 {
+#ifdef __EMSCRIPTEN__
+    nw_glc_forget();
+#endif
     nw_be.opts.scale = 1;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &nw_be.max_tex);
     glGetIntegerv(GL_MAX_SAMPLES, &nw_be.max_samples);
@@ -279,10 +290,8 @@ void nw_backend_shutdown(void)
     glDeleteBuffers(1, &nw_be.rect_vbo);
     glDeleteBuffers(1, &nw_be.rect_ibo);
     glDeleteBuffers(1, &nw_be.ot_ibo);
-    glDeleteBuffers(1, &nw_be.pool);
-    glDeleteTextures(1, &nw_be.pool_tex);
-    glDeleteBuffers(1, &nw_be.weights);
-    glDeleteTextures(1, &nw_be.weights_tex);
+    nw_gl_array_free(&nw_be.pool);
+    nw_gl_array_free(&nw_be.weights);
     glDeleteVertexArrays(1, &nw_be.verts_vao);
     glDeleteBuffers(1, &nw_be.verts_vbo);
     glDeleteVertexArrays(1, &nw_be.ptl_vao);
@@ -349,13 +358,21 @@ static void nw_be_skin_upload(NwGpuSkin *s)
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)s->skin.ntris * 12, s->skin.tris, GL_STATIC_DRAW);
     nw_vu_skin_attribs();
     if (s->skin.ndeltas) {
-        glGenBuffers(1, &s->deltas);
-        glBindBuffer(GL_TEXTURE_BUFFER, s->deltas);
-        glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)s->skin.ndeltas * (GLsizeiptr)sizeof(*s->skin.deltas),
-                     s->skin.deltas, GL_STATIC_DRAW);
-        glGenTextures(1, &s->delta_tex);
-        glBindTexture(GL_TEXTURE_BUFFER, s->delta_tex);
-        glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, s->deltas);
+        NwGlArray deltas = { 0 };
+        glActiveTexture(GL_TEXTURE0 + 5);
+        nw_gl_array_upload(&deltas, GL_RGBA32F, s->skin.deltas, s->skin.ndeltas, GL_STATIC_DRAW);
+        glActiveTexture(GL_TEXTURE0);
+        s->deltas = deltas.buf;
+        s->delta_tex = deltas.tex;
+    }
+}
+
+static void nw_be_skin_deltas(const NwGpuSkin *s)
+{
+    if (s->delta_tex) {
+        glActiveTexture(GL_TEXTURE0 + 5);
+        nw_gl_array_bind(&(NwGlArray){ .tex = s->delta_tex });
+        glActiveTexture(GL_TEXTURE0);
     }
 }
 
@@ -418,8 +435,7 @@ static void nw_be_job(const NwGpuJob *job)
         glDeleteVertexArrays(1, &sk->vao);
         glDeleteBuffers(1, &sk->vbo);
         glDeleteBuffers(1, &sk->ibo);
-        glDeleteBuffers(1, &sk->deltas);
-        glDeleteTextures(1, &sk->delta_tex);
+        nw_gl_array_free(&(NwGlArray){ .buf = sk->deltas, .tex = sk->delta_tex });
         nw_vif_skin_free(&sk->skin);
         SDL_free(sk);
         break;
@@ -428,6 +444,59 @@ static void nw_be_job(const NwGpuJob *job)
         break;
     }
 }
+
+#ifdef __EMSCRIPTEN__
+static void nw_be_live_job(const NwGpuJob *job)
+{
+    if (job->op <= NW_GPU_UPLOAD_SKIN) {
+        if (nw_be_live.count == nw_be_live.cap) {
+            uint32_t cap = nw_be_live.cap ? nw_be_live.cap * 2 : 1024;
+            NwGpuJob *jobs = SDL_realloc(nw_be_live.jobs, cap * sizeof(*jobs));
+            if (!jobs) {
+                return;
+            }
+            nw_be_live.jobs = jobs;
+            nw_be_live.cap = cap;
+        }
+        nw_be_live.jobs[nw_be_live.count++] = *job;
+    } else if (job->op != NW_GPU_FREE_HOST) {
+        /* A level is freed in about the order it was loaded. */
+        for (uint32_t i = 0; i < nw_be_live.count; i++) {
+            if (nw_be_live.jobs[i].obj == job->obj) {
+                nw_be_live.count--;
+                memmove(&nw_be_live.jobs[i], &nw_be_live.jobs[i + 1], (nw_be_live.count - i) * sizeof(*job));
+                return;
+            }
+        }
+    }
+}
+
+bool nw_backend_restore(void)
+{
+    NwRenderOptions opts = nw_be.opts;
+    bool wireframe = nw_be.wireframe;
+    int w = nw_be.shown_w, h = nw_be.shown_h;
+    nw_backend_shutdown();
+    while (glGetError() != GL_NO_ERROR) { /* the deletes: their objects went with the old context */
+    }
+    if (!nw_backend_init()) {
+        return false;
+    }
+    nw_be.opts = opts;
+    nw_be.wireframe = wireframe;
+    nw_be.shown_w = w;
+    nw_be.shown_h = h;
+    for (uint32_t i = 0; i < nw_be_live.count; i++) {
+        const NwGpuJob *job = &nw_be_live.jobs[i];
+        if (job->op == NW_GPU_UPLOAD_TEX) {
+            NwVuTexture *gl = &((NwGpuTex *)job->obj)->gl;
+            gl->index = gl->clut = gl->rgba = 0;
+        }
+        nw_be_job(job);
+    }
+    return true;
+}
+#endif
 
 /* 24-bit Z like the GS's, readable by a depth CLUT; a rescale keeps the picture; leaves the FBO bound. */
 static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
@@ -457,6 +526,7 @@ static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, tw * n, th * n, 0, GL_DEPTH_STENCIL,
                      GL_UNSIGNED_INT_24_8, NULL);
         glActiveTexture(GL_TEXTURE0);
+        nw_vu_unbound();
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->tex, 0);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, s->depth, 0);
         s->tw = tw;
@@ -608,6 +678,7 @@ static const NwVuZClut *nw_be_zclut(const NwZClut *z)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, z->clut);
     glActiveTexture(GL_TEXTURE0);
+    nw_vu_unbound();
     vz = (NwVuZClut){ nw_be.zcopy.depth, nw_be.zclut, z->shift, z->base, z->far, z->near,
                       { z->spot ? 2u : z->clear ? 1u : 0u, z->clear_z[0], z->clear_z[1] }, z->alpha, z->ad };
     return &vz;
@@ -951,6 +1022,7 @@ static void nw_be_silhouettes(const NwPacket *p)
         glBindTexture(GL_TEXTURE_2D, *tex);
         glGenerateMipmap(GL_TEXTURE_2D);
     }
+    nw_vu_unbound();
 }
 
 static void nw_be_tris(const NwPacket *p, const NwCmd *c)
@@ -1195,7 +1267,9 @@ static bool nw_be_gem(const NwPacket *p, const NwCmd *c, NwVuProgram program, co
     g.kind = gem->kind;
     g.role = gem->role;
     g.panel = nw_be_panel_view(&p->views[c->view]);
-    glGetIntegerv(GL_VIEWPORT, g.viewport);
+    const NwBeSurf *t = nw_be.target; /* nw_be_bind's viewport */
+    const int viewport[4] = { 0, (t->th - nw_be.height) * t->n, nw_be.width * t->n, nw_be.height * t->n };
+    memcpy(g.viewport, viewport, sizeof(g.viewport));
 
     GLuint backdrop = nw_be_gem_backdrop();
     NwVuObject o;
@@ -1208,17 +1282,11 @@ static bool nw_be_gem(const NwPacket *p, const NwCmd *c, NwVuProgram program, co
     glDepthFunc(GL_LEQUAL);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
-    glActiveTexture(GL_TEXTURE0 + 8);
-    glBindTexture(GL_TEXTURE_2D, backdrop);
-    glActiveTexture(GL_TEXTURE0);
+    nw_vu_bind(8, backdrop);
     if (program == NW_VU_SKNGEM) {
         const NwGpuSkin *s = c->skin;
         nw_vu_skin(program, c->first, c->weights, s->delta_tex ? c->nweights : 0);
-        if (s->delta_tex) {
-            glActiveTexture(GL_TEXTURE0 + 5);
-            glBindTexture(GL_TEXTURE_BUFFER, s->delta_tex);
-            glActiveTexture(GL_TEXTURE0);
-        }
+        nw_be_skin_deltas(s);
     }
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, first);
     return true;
@@ -1359,11 +1427,7 @@ static void nw_be_skin(const NwPacket *p, const NwCmd *c)
     glBindVertexArray(s->vao);
     uint32_t n = nw_vu_use(program, &o, &m, pass);
     nw_vu_skin(program, c->first, c->weights, s->delta_tex ? c->nweights : 0);
-    if (s->delta_tex) {
-        glActiveTexture(GL_TEXTURE0 + 5);
-        glBindTexture(GL_TEXTURE_BUFFER, s->delta_tex);
-        glActiveTexture(GL_TEXTURE0);
-    }
+    nw_be_skin_deltas(s);
     for (uint32_t k = 0; k < n; k++) {
         nw_vu_pass(program, &m, &pass[k]);
         glDrawElements(GL_TRIANGLES, (GLsizei)(s->skin.ntris * 3), GL_UNSIGNED_INT, NULL);
@@ -1375,16 +1439,8 @@ static void nw_be_weights(const NwPacket *p)
     if (!p->nweights) {
         return;
     }
-    if (!nw_be.weights) {
-        glGenBuffers(1, &nw_be.weights);
-        glGenTextures(1, &nw_be.weights_tex);
-    }
-    glBindBuffer(GL_TEXTURE_BUFFER, nw_be.weights);
-    glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)p->nweights * (GLsizeiptr)sizeof(*p->weights), p->weights,
-                 GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0 + 4);
-    glBindTexture(GL_TEXTURE_BUFFER, nw_be.weights_tex);
-    glTexBuffer(GL_TEXTURE_BUFFER, GL_R32F, nw_be.weights);
+    nw_gl_array_upload(&nw_be.weights, GL_R32F, p->weights, p->nweights, GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -1395,16 +1451,9 @@ static void nw_be_pool(const NwPacket *p)
     if (!p->njoints) {
         return;
     }
-    if (!nw_be.pool) {
-        glGenBuffers(1, &nw_be.pool);
-        glGenTextures(1, &nw_be.pool_tex);
-    }
-    glBindBuffer(GL_TEXTURE_BUFFER, nw_be.pool);
-    glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)p->njoints * (GLsizeiptr)sizeof(*p->joints), p->joints,
-                 GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0 + 3);
-    glBindTexture(GL_TEXTURE_BUFFER, nw_be.pool_tex);
-    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, nw_be.pool);
+    nw_gl_array_upload(&nw_be.pool, GL_RGBA32F, p->joints, p->njoints * (sizeof(*p->joints) / (4 * sizeof(float))),
+                       GL_STREAM_DRAW);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -1442,6 +1491,7 @@ static void nw_be_sprites(const NwPacket *p, const NwCmd *c)
 static void nw_be_run(const NwPacket *p, NwBeSurf *back)
 {
     nw_be.runs++;
+    nw_vu_unbound(); /* Dear ImGui's and the uploads' textures */
     back->ms = nw_be.samples > 1;
     if (back->ms) {
         nw_be_ms(back, NULL);
@@ -1614,6 +1664,9 @@ const NwPacket *nw_backend_frame(int width, int height, double now)
     for (uint32_t i = 0; i < njobs; i++) {
         NwGpuOp op = nw_be.jobs[i].op;
         nw_crash_phase(op <= NW_GPU_FREE_HOST ? nw_be_job_names[op] : "job", i, njobs);
+#ifdef __EMSCRIPTEN__
+        nw_be_live_job(&nw_be.jobs[i]);
+#endif
         nw_be_job(&nw_be.jobs[i]);
     }
     /* The back buffer at the size of the packet's first back-buffer target, 640 x 512 before one. */

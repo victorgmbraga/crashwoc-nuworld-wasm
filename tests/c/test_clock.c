@@ -244,6 +244,35 @@ static void test_spend(void)
     CHECK(nw_game_watch_edge(edges + 2, 0) == edges + 2);
 }
 
+/* For the callers that cannot wait: a browser's display callbacks. */
+static void test_pacer_due(void)
+{
+    NwPacer p = { 0 };
+    CHECK(nw_pacer_due(&p, 0) && p.next == 0);
+    CHECK(nw_pacer_due(&p, 10));
+    CHECK(!nw_pacer_due(&p, 10));
+    uint64_t next = p.next;
+    SDL_DelayPrecise(110 * MS);
+    CHECK(nw_pacer_due(&p, 10));
+    CHECK(p.next > next && p.next <= SDL_GetTicksNS() + 100 * MS);
+}
+
+/* A hidden browser tab: no edges, and no burst of them after. */
+static void test_hold(void)
+{
+    NwClock c;
+    CHECK(nw_clock_start(&c, NW_CLOCK_REALTIME, 50, NULL, NULL));
+    CHECK(nw_clock_wait(&c, 0, 2000) >= 1);
+    nw_clock_hold(true);
+    SDL_Delay(100);
+    uint64_t held = nw_clock_edges(&c);
+    SDL_Delay(200);
+    CHECK(nw_clock_edges(&c) == held);
+    nw_clock_hold(false);
+    CHECK(nw_clock_wait(&c, held, 2000) == held + 1);
+    nw_clock_stop(&c);
+}
+
 static int spin_entry(int argc, char **argv)
 {
     (void)argc, (void)argv;
@@ -256,6 +285,8 @@ int main(void)
 {
     test_due();
     test_pacer();
+    test_pacer_due();
+    test_hold();
     test_stepped();
     test_realtime();
     test_ntsc();

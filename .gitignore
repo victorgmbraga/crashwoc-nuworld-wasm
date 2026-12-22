@@ -3,3 +3,6 @@
 __pycache__
 /.vscode/*
 !/.vscode/tasks.json
+/.web-toolchain/
+node_modules/
+/web/tests/out/

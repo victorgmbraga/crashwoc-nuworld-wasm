@@ -4,6 +4,10 @@
 
 #include <SDL3/SDL.h>
 
+#ifdef __EMSCRIPTEN__
+#include "web/web.h"
+#endif
+
 #define NW_DISC_RAW 2352
 #define NW_DISC_BATCH 64        /* raw sectors per read */
 #define NW_DISC_CUE_MAX 0x10000
@@ -12,6 +16,16 @@
 #define NW_DISC_FORM2 0x20
 
 static const uint8_t nw_disc_sync[12] = { 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
+
+static SDL_IOStream *nw_disc_file(const char *path)
+{
+#ifdef __EMSCRIPTEN__
+    if (SDL_strncmp(path, NW_WEB_PICKED, sizeof(NW_WEB_PICKED) - 1) == 0) {
+        return nw_web_open(path);
+    }
+#endif
+    return SDL_IOFromFile(path, "rb");
+}
 
 static bool nw_cue_space(char c)
 {
@@ -132,7 +146,8 @@ static bool nw_disc_open_cue(NwDisc *disc, const char *cue, NwDiscFormat *format
     char file[1024];
     char *target = NULL, *fallback = NULL;
     size_t len;
-    char *text = SDL_LoadFile(cue, &len);
+    SDL_IOStream *io = nw_disc_file(cue);
+    char *text = io ? SDL_LoadFile_IO(io, &len, true) : NULL;
     if (!text) {
         return false;
     }
@@ -148,11 +163,11 @@ static bool nw_disc_open_cue(NwDisc *disc, const char *cue, NwDiscFormat *format
     if (SDL_asprintf(&target, "%.*s%s", (int)dir, cue, file) < 0) {
         return false;
     }
-    disc->io = SDL_IOFromFile(target, "rb");
+    disc->io = nw_disc_file(target);
     if (!disc->io) {
         size_t stem = SDL_strlen(cue) - 4; /* ".cue" */
         if (SDL_asprintf(&fallback, "%.*s.bin", (int)stem, cue) >= 0) {
-            disc->io = SDL_IOFromFile(fallback, "rb");
+            disc->io = nw_disc_file(fallback);
             if (!disc->io) {
                 SDL_SetError("cannot open %s (named in the cue sheet) or %s", target, fallback);
             }
@@ -214,7 +229,7 @@ bool nw_disc_open(NwDisc *disc, const char *path)
             return false;
         }
     } else {
-        disc->io = SDL_IOFromFile(path, "rb");
+        disc->io = nw_disc_file(path);
         if (!disc->io) {
             return false;
         }

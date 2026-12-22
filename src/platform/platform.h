@@ -14,5 +14,7 @@ typedef struct NwPlatform {
 bool nw_platform_init(NwPlatform *p, const char *title, int width, int height);
 void nw_platform_shutdown(NwPlatform *p);
 void nw_platform_gl_debug(bool on);
+/* A message box; in a browser, the page's. */
+void nw_platform_alert(const char *msg, SDL_Window *window);
 
 #endif

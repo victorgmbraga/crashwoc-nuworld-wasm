@@ -76,7 +76,7 @@ static void test_read(const GscBuild *b, const TerFile *f)
     CHECK(w1 && w0 && next_wall(w0) == NULL);
     if (w1 && w0) {
         CHECK(BESIDE(w0) && BESIDE(w1));
-        CHECK(((uintptr_t)w0 & 7) == 0 && ((uintptr_t)w1 & 7) == 0);
+        CHECK((uintptr_t)w0 % sizeof(void *) == 0 && (uintptr_t)w1 % sizeof(void *) == 0);
         CHECK(w0->count == 17 && w0->val == 7 && w1->count == 2 && w1->val == 9);
         CHECK(w0->spl[0].y == 0.0f && w0->spl[1].y == 16.0f && w0->spl[2].y == 0.0f && w0->spl[3].y == 32.0f);
         CHECK(w0->spl[4].y == 0.0f && w0->spl[16].y == 2147483647.0f && w0->spl[17].x == 17.0f);

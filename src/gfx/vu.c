@@ -21,9 +21,9 @@ static const char nw_vu_vs[] =
     "layout(location = 6) in uvec4 a_joint1;\n"
     "layout(location = 7) in uvec2 a_nrmjoint;\n" /* the normal's joint, the delta count */
     "layout(location = 8) in uint a_delta;\n"
-    "uniform samplerBuffer u_pool;\n"             /* the packet's palettes, a matrix as its four rows */
-    "uniform samplerBuffer u_weights;\n"
-    "uniform samplerBuffer u_deltas;\n"           /* the geom's deltas: x, y, z, shape */
+    "uniform arrayf u_pool;\n"             /* the packet's palettes, a matrix as its four rows */
+    "uniform arrayf u_weights;\n"
+    "uniform arrayf u_deltas;\n"           /* the geom's deltas: x, y, z, shape */
     "uniform int u_joints;\n"                     /* the draw's first row */
     "uniform ivec2 u_blend;\n"                    /* the draw's first weight and their count */
     "#else\n"
@@ -59,7 +59,7 @@ static const char nw_vu_vs[] =
     "#if PROGRAM == SKIN || PROGRAM == SKINXUV || PROGRAM == SKNGLASS || PROGRAM == SKNGEM\n"
     "vec3 row(uint joint, int r)\n"
     "{\n"
-    "    return texelFetch(u_pool, u_joints + int(joint) * 4 + r).xyz;\n"
+    "    return nw_texel(u_pool, u_joints + int(joint) * 4 + r).xyz;\n"
     "}\n"
     "#endif\n"
     "void main()\n"
@@ -123,9 +123,9 @@ static const char nw_vu_vs[] =
     /* skinmod.vsm, skin.vsm: weights are not normalised; the normal turns under the heaviest joint alone. */
     "    vec3 q = a_pos;\n"
     "    for (uint k = 0u; k < a_nrmjoint.y && u_blend.y > 0; k++) {\n"
-    "        vec4 d = texelFetch(u_deltas, int(a_delta + k));\n"
+    "        vec4 d = nw_texel(u_deltas, int(a_delta + k));\n"
     "        if (int(d.w) < u_blend.y) {\n"
-    "            q += texelFetch(u_weights, u_blend.x + int(d.w)).x * d.xyz;\n"
+    "            q += nw_texel(u_weights, u_blend.x + int(d.w)).x * d.xyz;\n"
     "        }\n"
     "    }\n"
     "    vec3 p = vec3(0.0);\n"
@@ -555,8 +555,8 @@ static GLuint nw_vu_shader(GLenum type, NwVuProgram program, const char *src)
                                                        "FACEY",   "SKIN",  "TRIXUV", "SKINXUV", "PTL",
                                                        "WATER", "WATERUV", "TRIGLASS", "SKNGLASS", "PTL_GENERAL",
                                                        "GEM",     "SKNGEM" };
-    char head[512];
-    int n = SDL_snprintf(head, sizeof(head), "#version 330 core\n");
+    char head[1024];
+    int n = SDL_snprintf(head, sizeof(head), "%s", NW_GLSL_HEADER);
     for (int i = 0; i < NW_VU_PROGRAMS; i++) {
         n += SDL_snprintf(head + n, sizeof(head) - (size_t)n, "#define %s %d\n", names[i], i);
     }
@@ -692,6 +692,66 @@ static bool nw_vu_silhouette_link(bool skin)
     return true;
 }
 
+#ifdef __EMSCRIPTEN__
+/* WebGL refuses a draw whose program samples, even in a branch not taken, a unit holding the target or a texture of
+ * the other sampler type: a unit without a texture gets a placeholder. */
+#define NW_VU_UNITS 9
+static GLuint nw_vu_bound[NW_VU_UNITS];
+static bool nw_vu_known[NW_VU_UNITS];
+static GLuint nw_vu_none[2]; /* sampler2D's, usampler2D's */
+
+void nw_vu_bind(uint32_t unit, GLuint tex)
+{
+    if (!tex) {
+        bool integer = unit < 2 || unit == 7;
+        if (!nw_vu_none[integer]) {
+            static const uint8_t zero[4];
+            glGenTextures(1, &nw_vu_none[integer]);
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D, nw_vu_none[integer]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexImage2D(GL_TEXTURE_2D, 0, integer ? GL_RGBA8UI : GL_RGBA8, 1, 1, 0, integer ? GL_RGBA_INTEGER : GL_RGBA,
+                         GL_UNSIGNED_BYTE, zero);
+            glActiveTexture(GL_TEXTURE0);
+        }
+        tex = nw_vu_none[integer];
+    }
+    if (nw_vu_known[unit] && nw_vu_bound[unit] == tex) {
+        return;
+    }
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glActiveTexture(GL_TEXTURE0);
+    nw_vu_bound[unit] = tex;
+    nw_vu_known[unit] = true;
+}
+
+void nw_vu_unbound(void)
+{
+    memset(nw_vu_known, 0, sizeof(nw_vu_known));
+}
+
+static void nw_vu_unused(uint32_t unit)
+{
+    nw_vu_bind(unit, 0);
+}
+#else
+void nw_vu_bind(uint32_t unit, GLuint tex)
+{
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void nw_vu_unbound(void) {}
+
+static void nw_vu_unused(uint32_t unit)
+{
+    (void)unit;
+}
+#endif
+
 bool nw_vu_init(void)
 {
     for (int i = 0; i < NW_VU_PROGRAMS; i++) {
@@ -717,6 +777,11 @@ void nw_vu_shutdown(void)
         glDeleteProgram(nw_vu_sil[i].prog);
         nw_vu_sil[i].prog = 0;
     }
+#ifdef __EMSCRIPTEN__
+    glDeleteTextures(2, nw_vu_none);
+    memset(nw_vu_none, 0, sizeof(nw_vu_none));
+    nw_vu_unbound();
+#endif
 }
 
 void nw_vu_silhouette(bool skin, const float lv[16], uint32_t joints)
@@ -823,20 +888,18 @@ uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial 
     if (z) {
         glUniform4ui(nw_vu[program].zclut, z->shift, z->base, z->far, z->near);
         glUniform3ui(nw_vu[program].zclear, z->clear[0], z->clear[1], z->clear[2]);
-        glActiveTexture(GL_TEXTURE0 + 6);
-        glBindTexture(GL_TEXTURE_2D, z->depth);
-        glActiveTexture(GL_TEXTURE0 + 7);
-        glBindTexture(GL_TEXTURE_2D, z->clut);
-        glActiveTexture(GL_TEXTURE0);
+        nw_vu_bind(6, z->depth);
+        nw_vu_bind(7, z->clut);
+    } else {
+        nw_vu_unused(6);
+        nw_vu_unused(7);
     }
     NwMtlBlend b = { 0 };
     uint8_t a = m->state.alpha;
     if (m->state.abe && m->dst) {
         glDisable(GL_BLEND);
         glUniform4i(nw_vu[program].gsblend, a & 3, (a >> 2) & 3, (a >> 4) & 3, (a >> 6) & 3);
-        glActiveTexture(GL_TEXTURE0 + 8);
-        glBindTexture(GL_TEXTURE_2D, m->dst->index);
-        glActiveTexture(GL_TEXTURE0);
+        nw_vu_bind(8, m->dst->index);
     } else if (m->state.abe && nw_mtl_blend(m->state.alpha, &b)) {
         static const GLenum ops[] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT };
         static const GLenum factors[] = { GL_ZERO,      GL_ONE,       GL_SRC_ALPHA,          GL_ONE_MINUS_SRC_ALPHA,
@@ -850,22 +913,28 @@ uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial 
     }
     if (!m->state.abe || !m->dst) {
         glUniform4i(nw_vu[program].gsblend, -1, -1, -1, -1);
+        nw_vu_unused(8);
     }
     glUniform1i(nw_vu[program].ascolour, m->state.abe && b.as_colour);
     /* The GS keeps the larger z; the screen matrices give GL the smaller one for the nearer point. */
     static const GLenum ztst[4] = { GL_NEVER, GL_ALWAYS, GL_LEQUAL, GL_LESS };
     glDepthFunc(ztst[m->state.ztst & 3]);
     if (textured && particle && m->tex->rgba) {
-        glBindTexture(GL_TEXTURE_2D, m->tex->rgba);
+        nw_vu_bind(0, m->tex->rgba);
+        nw_vu_unused(1);
+        nw_vu_unused(2);
     } else if (textured && m->tex->surface) {
-        glActiveTexture(GL_TEXTURE0 + 2);
-        glBindTexture(GL_TEXTURE_2D, m->tex->index);
-        glActiveTexture(GL_TEXTURE0);
+        nw_vu_bind(2, m->tex->index);
+        nw_vu_unused(0);
+        nw_vu_unused(1);
     } else if (textured) {
-        glActiveTexture(GL_TEXTURE0 + 1);
-        glBindTexture(GL_TEXTURE_2D, m->tex->clut);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, m->tex->index);
+        nw_vu_bind(1, m->tex->clut);
+        nw_vu_bind(0, m->tex->index);
+        nw_vu_unused(2);
+    } else {
+        for (uint32_t unit = 0; unit < 3; unit++) {
+            nw_vu_unused(unit);
+        }
     }
     return nw_mtl_passes(&m->state, pass);
 }
@@ -936,6 +1005,7 @@ void nw_vu_texture(NwVuTexture *tex, const NwTex *t)
         glGenTextures(1, &names[1]);
         nw_vu_upload(names[1], GL_RGBA8UI, GL_RGBA_INTEGER, &clut, 1);
     }
+    nw_vu_unbound();
     *tex = (NwVuTexture){ .index = names[0], .clut = names[1], .tcc = t->tcc };
 }
 
@@ -991,6 +1061,7 @@ bool nw_vu_texture_rgba(NwVuTexture *tex, const NwTex *t)
     tex->alpha_min = alpha_min;
     tex->alpha_max = alpha_max;
     glActiveTexture(GL_TEXTURE0);
+    nw_vu_unbound();
     return true;
 }
 

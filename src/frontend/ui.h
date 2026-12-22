@@ -19,6 +19,8 @@ typedef enum NwUiFont {
 
 bool nw_ui_init(NwPlatform *p, bool compact);
 void nw_ui_shutdown(void);
+/* The GL context came back empty: the next nw_ui_begin makes the UI's objects again. */
+void nw_ui_restore(void);
 
 void nw_ui_event(const SDL_Event *e);
 

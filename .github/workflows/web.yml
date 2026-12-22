@@ -1,0 +1,54 @@
+name: web
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: .web-toolchain
+          key: web-toolchain-${{ hashFiles('tools/web/setup.sh', 'tools/requirements.txt') }}
+      - run: tools/web/setup.sh
+      - name: Build the page, and the tests as WebAssembly
+        run: tools/web/build.sh release all
+      - name: The C tests in Node
+        run: .web-toolchain/venv/bin/ctest --test-dir build/web-release -j 4 --output-on-failure
+      # No game data here: the page, the storage, the import's refusals, offline use. README_WEB.md has the rest.
+      - name: The page in Chromium, Firefox and WebKit
+        working-directory: web/tests
+        run: |
+          npm ci
+          npx playwright install --with-deps
+          xvfb-run -a npx playwright test shell
+        env:
+          HEADED: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results
+          path: web/tests/out/results/
+      - run: python3 tools/deny_gamedata.py build/web-release/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashwoc-nuworld-web
+          path: build/web-release/web/
+          include-hidden-files: true
