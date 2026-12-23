@@ -6,20 +6,16 @@
 #include <wasm_simd128.h>
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64)
-#include <xmmintrin.h>
+#include "hle/fpmode.h"
 
 #pragma STDC FENV_ACCESS ON
 
-#define NW_FPU_NEAREST(expr) \
-    unsigned csr = _mm_getcsr(); \
-    _mm_setcsr(csr & ~0x6000u); \
+#define NW_FPU_NEAREST(expr, numbers) \
+    unsigned mode = nw_fp_get(); \
+    nw_fp_set(nw_fp_nearest(mode)); \
     float r = (expr); \
-    _mm_setcsr(csr); \
-    return r
-#else
-#define NW_FPU_NEAREST(expr) return (expr)
-#endif
+    nw_fp_set(mode); \
+    return NW_FP_NAN(r, numbers)
 
 #ifdef __EMSCRIPTEN__
 static inline float nw_rz_in(float f);
@@ -55,18 +51,20 @@ static void nw_fpu_guard(float *d, float *t)
 float nw_fpu_add(float a, float b)
 {
     nw_fpu_guard(&a, &b);
-    return NW_FPU_ADD(a, b);
+    float r = NW_FPU_ADD(a, b);
+    return NW_FP_NAN(r, a == a && b == b);
 }
 
 float nw_fpu_sub(float a, float b)
 {
     nw_fpu_guard(&a, &b);
-    return NW_FPU_SUB(a, b);
+    float r = NW_FPU_SUB(a, b);
+    return NW_FP_NAN(r, a == a && b == b);
 }
 
 float nw_fpu_div(float a, float b)
 {
-    NW_FPU_NEAREST(NW_FPU_DIV(a, b));
+    NW_FPU_NEAREST(NW_FPU_DIV(a, b), a == a && b == b);
 }
 
 float nw_fpu_sqrt(float x)
@@ -78,7 +76,7 @@ float nw_fpu_sqrt(float x)
         memcpy(&x, &bits, sizeof(bits));
         return x;
     }
-    NW_FPU_NEAREST(sqrtf(fabsf(x)));
+    NW_FPU_NEAREST(sqrtf(fabsf(x)), 0);
 }
 
 #ifdef __EMSCRIPTEN__
@@ -172,7 +170,7 @@ float nw_rz_div(float a, float b)
 {
     double x = nw_rz_in(a), y = nw_rz_in(b), q = x / y;
     double r = fma(q, y, -x); /* > 0 past x */
-    return nw_rz_out(q, isfinite(q) && r != 0.0 && (r > 0.0) == (x > 0.0));
+    return nw_rz_out(q, isfinite(q) && isfinite(y) && r != 0.0 && (r > 0.0) == (x > 0.0));
 }
 
 float nw_rz_sqrt(float x)

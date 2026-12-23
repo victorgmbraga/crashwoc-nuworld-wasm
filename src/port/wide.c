@@ -17,6 +17,7 @@
 #include "nu3d/nuvport.h"
 #include "numath/numtx.h"
 #include "numath/nutrig.h"
+#include "port/nw_math.h"
 
 extern int PS2_VCNTR_X, PS2_REZ_W;
 extern TerrainSetType *CurTerr;
@@ -96,7 +97,7 @@ void nw_wide_set(float aspect, float hud)
         *x += nw_wide_anchors[i].side * (nw_wide_out(x, h) - nw_wide_out(x, nw_wide.hud));
     }
     /* A radius r reaches depth r / sqrt(1 + zx^2) at the side edge: the draw radii grow to keep retail's edge depth. */
-    float zx0 = tanf(0.375f) / 0.75f, zx = zx0 * k;
+    float zx0 = nw_tanf(0.375f) / 0.75f, zx = zx0 * k;
     nw_wide_side = sqrtf(1.0f + zx * zx) / sqrtf(1.0f + zx0 * zx0);
     nw_wide_distance = SDL_GetAtomicInt(&nw_wide_distance_asked);
     nw_wide = (struct nw_wide_s){ .k = k, .aspect = 0.75f / k, .width = width, .hud = h, .pvs_all = width > 640 };

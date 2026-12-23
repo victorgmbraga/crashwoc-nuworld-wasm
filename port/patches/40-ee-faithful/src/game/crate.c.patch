@@ -1,0 +1,11 @@
+--- a/src/game/crate.c
++++ b/src/game/crate.c
+@@ -2170,7 +2170,7 @@ void UpdateCrates(void) {
+     s32 old;
+     s32 sfx;
+     f32 speed;
+-    f32 y_adjust;
++    f32 y_adjust NW_HOST_INIT(0.0f);
+     f32 old_time;
+     u16 angle;
+ 

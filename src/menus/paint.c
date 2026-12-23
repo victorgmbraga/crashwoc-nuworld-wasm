@@ -82,6 +82,15 @@ void nw_paint_rect(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float
     nw_paint_shade(p, layer, slot, x, y, w, h, (const uint32_t[4]){ rgba, rgba, rgba, rgba });
 }
 
+void nw_paint_picture(NwPaint *p, uint32_t slot, int picture, float x, float y, float w, float h, uint32_t rgba)
+{
+    const int at = p->n;
+    nw_paint_rect(p, NW_LAYER_PICTURE, slot, x, y, w, h, rgba);
+    if (p->n > at) {
+        p->item[at].picture = (int16_t)picture;
+    }
+}
+
 void nw_paint_plate(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float y, float w, float h, uint32_t fill,
                     uint32_t frame)
 {
@@ -132,24 +141,24 @@ float nw_paint_text(NwPaint *p, uint32_t slot, NwTone tone, NwPaintAlign align, 
 }
 
 int nw_paint_lines(NwPaint *p, uint32_t slot, NwTone tone, NwPaintAlign align, float size, float x, float y,
-                   float room, float line, int most, const char *text)
+                   float room, float line, int most, const char *text, bool raw)
 {
     int n = 0;
     while (*text && n < most) {
         char row[sizeof(((NwPaintItem *)0)->text)];
         size_t all = SDL_strlen(text), take = n < most - 1 ? 0 : all;
         for (size_t at = 1; n < most - 1 && at <= all; at++) {
-            if (at < all && text[at] != ' ') {
+            if (at < all && text[at] != ' ' && (take || text[at - 1] != '-')) {
                 continue;
             }
             SDL_strlcpy(row, text, SDL_min(at + 1, sizeof(row)));
-            if (take && nw_paint_wide(p, size, row, false) > room) {
+            if (take && nw_paint_wide(p, size, row, raw) > room) {
                 break;
             }
             take = at;
         }
         SDL_strlcpy(row, text, SDL_min(take + 1, sizeof(row)));
-        nw_paint_text(p, NW_SLOT_PART(slot, n), tone, align, size, x, y + line * (float)n, room, row, false);
+        nw_paint_text(p, NW_SLOT_PART(slot, n), tone, align, size, x, y + line * (float)n, room, row, raw);
         text += take;
         text += *text == ' ';
         n++;

@@ -9,6 +9,7 @@
     X(NW_TEXT_GAME(restart_trial), NW_PAUSE_IN_TRIAL, NW_SCREEN_NONE, 0, NW_ACT_RESTART) \
     X(NW_TEXT_GAME(resume), NW_PAUSE_ALWAYS, NW_SCREEN_NONE, 0, NW_ACT_RESUME) \
     X(NW_TEXT_GAME(options), NW_PAUSE_ALWAYS, NW_SCREEN_OPTIONS, 0, NW_ACT_NONE) \
+    X(NW_TEXT_WORD(LEVEL_SELECT), NW_PAUSE_ALWAYS, NW_SCREEN_LEVELS, 0, NW_ACT_NONE) \
     X(NW_TEXT_GAME(warp_room), NW_PAUSE_IN_LEVEL, NW_SCREEN_QUESTION, NW_ASK_WARP_ROOM, NW_ACT_WARP_ROOM) \
     X(NW_TEXT_GAME(quit), NW_PAUSE_IN_HUB, NW_SCREEN_QUESTION, NW_ASK_TITLE, NW_ACT_TITLE) \
     X(NW_TEXT_WORD(DESKTOP), NW_PAUSE_TO_DESKTOP, NW_SCREEN_QUESTION, NW_ASK_DESKTOP, NW_ACT_DESKTOP)
@@ -20,6 +21,7 @@ static const NwPauseRow nw_pause_table[] = { NW_PAUSE_ROWS(NW_PAUSE_ROW) };
 #define NW_ROW_SIZE 46.0f
 #define NW_ROW_GAP 6.0f
 #define NW_ROW_TOP 252.0f
+#define NW_ROWS_HIGH 372.0f
 #define NW_ROW_IN 56.0f
 #define NW_WUMPA_SIZE 40.0f
 #define NW_CARD_PAD 24.0f
@@ -74,6 +76,11 @@ bool nw_pause_shown(const NwPauseRow *row, const NwMenuIn *in)
     }
 }
 
+static bool nw_pause_closed(const NwPauseRow *row, const NwMenuIn *in)
+{
+    return row->push == NW_SCREEN_LEVELS && in->counted;
+}
+
 static int nw_pause_next(int row, int by, const NwMenuIn *in)
 {
     const int count = (int)SDL_arraysize(nw_pause_table);
@@ -104,7 +111,7 @@ static void nw_pause_step(void *st, const NwMenuIn *in, uint32_t key, NwMenuOut 
     if (key & (NW_KEY_UP | NW_KEY_DOWN)) {
         s->row = nw_pause_next(s->row, key & NW_KEY_UP ? -1 : 1, in);
         out->sound = NW_SOUND_MOVE;
-    } else if (key == NW_KEY_OK) {
+    } else if (key == NW_KEY_OK && !nw_pause_closed(row, in)) {
         out->sound = NW_SOUND_OK;
         out->push = row->push;
         out->push_arg = row->arg;
@@ -306,15 +313,15 @@ void nw_pause_draw(const NwPauseRow *rows, int count, int row, const NwMenuIn *i
     for (int i = 0; i < count; i++) {
         shown += nw_pause_shown(&rows[i], in);
     }
-    const float step = shown > 5 ? 62.0f : 70.0f, high = step - NW_ROW_GAP;
+    const float step = SDL_min(70.0f, NW_ROWS_HIGH / (float)SDL_max(shown, 1)), high = step - NW_ROW_GAP;
     float y = NW_ROW_TOP;
     for (int i = 0; i < count; i++) {
         if (!nw_pause_shown(&rows[i], in)) {
             continue;
         }
-        nw_menu_text(p, in, NW_P(NW_P_ROW, i), i == row ? NW_TONE_SELECTED : NW_TONE_LABEL, NW_ALIGN_LEFT,
-                     NW_ROW_SIZE, x + NW_ROW_IN, y + (high - nw_paint_cap(NW_ROW_SIZE)) * 0.5f,
-                     room - NW_ROW_IN - 22.0f, &rows[i].text);
+        const NwTone tone = nw_pause_closed(&rows[i], in) ? NW_TONE_DIM : i == row ? NW_TONE_SELECTED : NW_TONE_LABEL;
+        nw_menu_text(p, in, NW_P(NW_P_ROW, i), tone, NW_ALIGN_LEFT, NW_ROW_SIZE, x + NW_ROW_IN,
+                     y + (high - nw_paint_cap(NW_ROW_SIZE)) * 0.5f, room - NW_ROW_IN - 22.0f, &rows[i].text);
         if (i == row) {
             nw_paint_model(p, NW_P(NW_P_WUMPA, 0), NW_MODEL_WUMPA, x, y + (high - NW_WUMPA_SIZE) * 0.5f,
                            NW_WUMPA_SIZE, true);

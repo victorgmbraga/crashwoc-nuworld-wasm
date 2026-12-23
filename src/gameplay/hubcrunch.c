@@ -18,6 +18,7 @@
 #include "nups2/ps2ctl.h"
 #include "port/heap.h"
 #include "port/level.h"
+#include "port/nw_math.h"
 
 /* Declared by no header. */
 extern s32 Level, cutmovie, Demo, Paused, new_level, new_mode;
@@ -107,7 +108,7 @@ struct nupad_s *nw_crunch_pad(struct creature_s *c, struct nupad_s *pad)
     }
     float dx = c->obj.pos.x - nw_crunch_pos.x, dz = c->obj.pos.z - nw_crunch_pos.z;
     /* His model faces -z. */
-    nw_crunch.yaw = (u16)((int)(atan2f(dx, dz) * (32768.0f / SDL_PI_F)) + 0x8000);
+    nw_crunch.yaw = (u16)((int)(nw_atan2f(dx, dz) * (32768.0f / SDL_PI_F)) + 0x8000);
     nw_crunch.near = dx * dx + dz * dz < NW_CRUNCH_RANGE * NW_CRUNCH_RANGE &&
                      SDL_fabsf(c->obj.pos.y - nw_crunch_pos.y) < NW_CRUNCH_RANGE;
     if (!nw_crunch.near || !pad || Paused || new_level != -1 || new_mode != -1 || nw_level_pending() >= 0 ||

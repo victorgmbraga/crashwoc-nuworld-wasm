@@ -73,6 +73,10 @@ endif()
 if(NW_MSVC_ABI)
   add_compile_options(-gcodeview -gline-tables-only)
 endif()
+add_compile_options(-fsigned-char)
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  add_compile_options(-ffp-contract=off)
+endif()
 if(NUWORLD_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
@@ -191,6 +195,7 @@ add_custom_target(nuworld_buildid
 add_library(nuworld_port STATIC
   src/hle/eedouble.c
   src/hle/eefpu.c
+  src/hle/fpconv.c
   src/platform/clock.c
   $<IF:$<BOOL:${EMSCRIPTEN}>,src/web/http.c,src/platform/http.c>
   src/platform/update.c
@@ -280,6 +285,7 @@ target_link_libraries(nuworld_frontend PUBLIC nuworld_menus nuworld_vfs nuworld_
 add_library(nuworld_menus STATIC
   src/gameplay/movement.c
   src/menus/buttons.c
+  src/menus/levels.c
   src/menus/link.c
   src/menus/list.c
   src/menus/menu.c

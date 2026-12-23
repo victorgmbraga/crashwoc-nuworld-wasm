@@ -141,7 +141,17 @@ void nw_fp_traps_enter(void)
     }
 }
 #else
+#include "platform/log.h"
+
 void nw_fp_traps_enter(void)
 {
+    static SDL_InitState once;
+    if (SDL_ShouldInit(&once)) {
+        const char *env = SDL_getenv("NUWORLD_FP_TRAPS");
+        if (env && *env && SDL_strcmp(env, "0") != 0) {
+            nw_log_warn(NW_LOG_GAME, "NUWORLD_FP_TRAPS does nothing on this processor");
+        }
+        SDL_SetInitialized(&once, true);
+    }
 }
 #endif

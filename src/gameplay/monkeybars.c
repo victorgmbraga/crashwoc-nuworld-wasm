@@ -7,6 +7,7 @@
 #include "gameplay/gameplay.h"
 #include "gameplay/tweak.h"
 #include "nu_port.h"
+#include "port/nw_math.h"
 
 #define NW_HNGABOUT 0x20 /* hanging still */
 #define NW_HNGWALK 0x4D  /* hand over hand */
@@ -55,7 +56,7 @@ void nw_monkey_bars_animate(struct creature_s *plr)
         }
         if (plr->obj.anim.newaction == NW_HNGWALK) {
             moved = moved < 1.0f ? 1.0f : moved > speed / 100.0f ? speed / 100.0f : moved;
-            rate = powf(moved, NW_MONKEY_BARS_CADENCE);
+            rate = nw_powf(moved, NW_MONKEY_BARS_CADENCE);
         }
     }
     struct animlist *walk = plr->obj.model ? plr->obj.model->animlist[NW_HNGWALK] : NULL;

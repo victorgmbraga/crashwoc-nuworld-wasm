@@ -24,7 +24,8 @@
 
 ## Not in the web version
 
-The updater, Discord presence, overlays (mods) picked on the page, wireframe in the debug view, crash report files and the
+The updater, the level select's pictures (the desktop downloads them; here it shows numbers), Discord presence, overlays (mods)
+picked on the page, wireframe in the debug view, crash report files and the
 desktop's native file dialogs.
 
 ## Discs

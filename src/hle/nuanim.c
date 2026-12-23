@@ -29,16 +29,7 @@ float NuAnimCurveCalcVal2(struct nuanimcurve_s *curve, struct nuanimtime_s *atim
     if (curve->flags & 1) {
         return key->d;
     }
-    double d = nw_ee_in(key->d);
-    double dt = nw_ee_sub(nw_ee_in(next->time), nw_ee_in(key->time));
-    double u = nw_ee_mul(nw_ee_sub(nw_ee_in(atime->time), nw_ee_in(key->time)), nw_ee_in(key->dtime));
-    double b = nw_ee_mul(nw_ee_in(key->c), dt);
-    double c = nw_ee_mul(nw_ee_in(next->c), dt);
-    double a = nw_ee_sub(d, nw_ee_in(next->d));
-    double val = nw_ee_add(nw_ee_add(nw_ee_add(a, a), b), c);
-    val = nw_ee_sub(nw_ee_sub(nw_ee_add(nw_ee_mul(u, val), nw_ee_mul(a, -3.0)), nw_ee_add(b, b)), c);
-    val = nw_ee_add(nw_ee_mul(u, nw_ee_add(nw_ee_mul(u, val), b)), d);
-    return nw_ee_out(val);
+    return nw_ee_hermite(atime->time, key->time, next->time, key->dtime, key->d, next->d, key->c, next->c);
 }
 
 float NuAnimCurve2CalcVal(union nuanimcurve2_u *curve, struct nuanimtime_s *atime, int keytype)
@@ -61,16 +52,8 @@ float NuAnimCurve2CalcVal(union nuanimcurve2_u *curve, struct nuanimtime_s *atim
     case NUANIMKEYTYPE_HERMITE: {
         struct nuanimkey2_s *key = &curvedata->keys[ix + nkey - 1];
         struct nuanimkey2_s *next = key + 1;
-        double value = nw_ee_in(key->value);
-        double dt = nw_ee_sub(nw_ee_in(next->time), nw_ee_in(key->time));
-        double u = nw_ee_mul(nw_ee_sub(nw_ee_in(atime->time), nw_ee_in(key->time)), nw_ee_in(key->dtime));
-        double b = nw_ee_mul(nw_ee_in(key->slope), dt);
-        double c = nw_ee_mul(nw_ee_in(next->slope), dt);
-        double a = nw_ee_sub(value, nw_ee_in(next->value));
-        double val = nw_ee_add(nw_ee_add(nw_ee_add(a, a), b), c);
-        val = nw_ee_sub(nw_ee_sub(nw_ee_add(nw_ee_mul(u, val), nw_ee_mul(a, -3.0)), nw_ee_add(b, b)), c);
-        val = nw_ee_add(nw_ee_mul(u, nw_ee_add(nw_ee_mul(u, val), b)), value);
-        return nw_ee_out(val);
+        return nw_ee_hermite(atime->time, key->time, next->time, key->dtime, key->value, next->value, key->slope,
+                             next->slope);
     }
     case NUANIMKEYTYPE_SMALL:
         NuErrorProlog(nuanim_srcfile, 0x50C)("NuAnimCurve2CalcVal: not supporting NUANIMKEYTYPE_SMALL yet");

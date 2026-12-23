@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Compiler launcher: double arithmetic and C runtime float calls go through src/hle/eedouble.c."""
+"""Compiler launcher: double arithmetic and C runtime float calls go through src/hle/eedouble.c, what processors answer
+differently through src/hle/fpconv.c."""
 from __future__ import annotations
 
 import re
+import struct
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 CONSTRAINED = re.compile(r"@llvm\.experimental\.constrained\.(\w+)\.([\w.]+)\(")
@@ -35,7 +38,16 @@ HELPER_DECLS = {
     "nw_fpu_sub": "float @nw_fpu_sub(float, float)",
     "nw_fpu_div": "float @nw_fpu_div(float, float)",
     "nw_fpu_sqrt": "float @nw_fpu_sqrt(float)",
+    "nw_fp_f64_flush": "double @nw_fp_f64_flush(double)",
 }
+for _f, _t in (("f32", "float"), ("f64", "double")):
+    for _op in ("min", "max"):
+        HELPERS[_op + "num", _f] = (f"nw_fp_{_f}_{_op}", 2)
+        HELPER_DECLS[f"nw_fp_{_f}_{_op}"] = f"{_t} @nw_fp_{_f}_{_op}({_t}, {_t})"
+    for _s, _n in ((s, n) for s in "su" for n in (8, 16, 32, 64)):
+        _name = f"nw_fp_{_f}_{_s if _n > 16 else 'i'}{_n}"
+        HELPERS[f"fpto{_s}i", f"i{_n}.{_f}"] = (_name, 1)
+        HELPER_DECLS[_name] = f"i{_n} @{_name}({_t})"
 # WebAssembly has no rounding mode: what MXCSR does to the remaining singles on x86, toward zero and without denormals.
 WASM_HELPERS = {
     ("fmul", "f32"): ("nw_rz_mul", 2),
@@ -62,12 +74,11 @@ WASM_TRIPLE = re.compile(r'^target triple = "wasm', re.M)
 WASM_SINGLE = {"fadd", "fsub", "fmul", "fdiv", "sqrt", "fma", "fmuladd", "sitofp", "uitofp"}
 WASM_PLAIN = re.compile(r"=\s*fmul\b[^=]*\bfloat\b|=\s*[su]itofp\s+i32\b.*\bto float\b")
 EXACT_SMALL = re.compile(r"f32\.i(1|8|16)$")
-# Exact in any rounding.
-EXACT = {"fpext", "fcmp", "fcmps", "fptosi", "fptoui", "floor", "ceil", "trunc", "round", "roundeven", "maxnum",
-         "minnum", "maximum", "minimum", "lround", "llround"}
-EXACT_INT = re.compile(r"f64\.i(8|16|32)$")
+# Exact in any rounding, and the same from every processor.
+EXACT = {"fpext", "fcmp", "fcmps", "floor", "ceil", "trunc", "round"}
+EXACT_INT = re.compile(r"f(32|64)\.i(8|16|32)$")
 PLAIN = re.compile(r"=\s*(?:f(?:add|sub|mul|div|rem)\b[^=]*\bdouble\b|frem\b|fptrunc\s+(?:<[^>]*>\s*)?double\b|"
-                   r"[su]itofp\s+(?:<[^>]*>\s*)?i64\b)")
+                   r"[su]itofp\s+(?:<[^>]*>\s*)?i64\b|fpto[su]i\b)|@llvm\.(?:m(?:in|ax)(?:num|imum)|fpto[su]i\.sat)\.")
 # Lowered to C runtime calls after the rewrite.
 LIBM = re.compile(r"@llvm\.(?:experimental\.constrained\.)?(?:sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|"
                   r"exp2|exp10|log|log2|log10|pow|powi|frem)\.")
@@ -77,12 +88,25 @@ HOST_FP = ("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh",
            "log", "log2", "log10", "log1p", "pow", "fmod", "remainder", "cbrt", "hypot")
 HOST = {*HOST_FP, *(f + "f" for f in HOST_FP), "atof", "strtod", "strtof"}
 HOST_REF = re.compile(r"@(" + "|".join(sorted(HOST, key=len, reverse=True)) + r")(?![\w.$])")
+# Every one of those calls stands in this list with its reason; a unit that differs from it does not build.
+HOST_LIST = Path(__file__).resolve().parent / "host_calls.toml"
+HOST_SITE = re.compile(r"(?<![\w.])(?<!->)(" + "|".join(sorted(HOST, key=len, reverse=True)) + r")\s*\(")
+COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+# One system's headers send a call through another name: Windows' hypot through _hypot, glibc's atof through strtod.
+TWIN = re.compile(r"(?<!\w)@_(hypotf?)(?![\w.$])")
+THROUGH = {"atof": "strtod"}
+# -fmath-errno keeps these calls on every system.
+LIBC = re.compile(r"@(sqrtf|lroundf)(?![\w.$])")
 
 
 FPU = {"fadd", "fsub", "fdiv", "sqrt"}
 PLAIN_FLOAT = re.compile(r"=\s*f(?:add|sub|div)\b[^=]*\bfloat\b|@llvm\.sqrt\.v\d+f32\(")
 SQRT = "@llvm.sqrt.f32("
 VU0 = re.compile(r"vu0", re.I)
+# src/hle/libm.c sets their mode, in which a denormal does not compare as 0.
+LIBM_UNIT = re.compile(r"/newlib/libm/")
+DOUBLE = {"fadd", "fsub", "fmul", "fdiv"}
+COMPARE = re.compile(r"@llvm\.experimental\.constrained\.fcmps?\.f64\(")
 
 
 class Unsupported(Exception):
@@ -106,22 +130,25 @@ def operands(text: str, start: int) -> tuple[list[str], int]:
     raise Unsupported("unterminated call")
 
 
-def rewrite_line(line: str, fn: str, used: set[str], fpu: bool = True, wasm: bool = False) -> str:
+def rewrite_line(line: str, fn: str, used: set[str], fpu: bool = True, double: bool = True, wasm: bool = False) -> str:
     out, pos = [], 0
     for m in CONSTRAINED.finditer(line):
         op, over = m.group(1), m.group(2)
         helper = HELPERS.get((op, over))
+        if op in DOUBLE and over == "f64" and not double:
+            continue
         if wasm:
             helper = WASM_HELPERS.get((op, over)) or (not fpu and WASM_VU0_HELPERS.get((op, over))) or helper
             if helper is None and op in WASM_SINGLE and "f32" in over and not EXACT_SMALL.search(over):
                 raise Unsupported(f"{fn}: no EE float for {op}.{over}")
-        elif helper is not None and over == "f32" and not fpu:
+        elif op in FPU and over == "f32" and not fpu:
             continue
         if helper is None:
             if fpu and op in FPU and over.endswith("f32"):
                 raise Unsupported(f"{fn}: no EE float for {op}.{over}")
-            if "f64" in over and op not in EXACT and not (op in ("sitofp", "uitofp") and EXACT_INT.search(over)):
-                raise Unsupported(f"{fn}: no software double for {op}.{over}")
+            if op not in EXACT and not (op in ("sitofp", "uitofp") and EXACT_INT.search(over)) and not (
+                    op in {"fmul", *FPU} and over.endswith("f32")):
+                raise Unsupported(f"{fn}: no helper for {op}.{over}")
             continue
         name, n = helper
         args, end = operands(line, m.end() - 1)
@@ -196,12 +223,47 @@ def redirect_loose(lines: list[str], defined: set[str], loose: dict[str, tuple[s
 CONSTRAINED_CALL = re.compile(r"^(\s*)(%[\w.]+) = (?:tail |notail )?call (?:\w+ )*?(\S+) "
                               r"@llvm\.experimental\.constrained\.(\w+)\.[\w.]+\(")
 WASM_CASTS = {"fpext": "fpext", "sitofp": "sitofp", "uitofp": "uitofp", "fptrunc": "fptrunc"}
-WASM_CALLS = {"floor", "ceil", "trunc", "round", "maxnum", "minnum"}
+WASM_CALLS = {"floor", "ceil", "trunc", "round"}
+
+
+SMALLEST = {"float": 2.0 ** -126, "double": 2.0 ** -1022}  # normal ones
+
+
+def constant(text: str) -> float | None:
+    """LLVM's spelling of a float or double; None for a value or anything else."""
+    if re.fullmatch(r"0x[0-9A-F]{16}", text):
+        return struct.unpack(">d", bytes.fromhex(text[2:]))[0]
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def wasm_flushed(args: list[str], name: str, indent: str, sign: bool = False) -> tuple[str, list[str]]:
+    """Operands with denormals as 0, which MXCSR makes them on x86. Beside a constant far from 0 it changes nothing."""
+    before, out = "", []
+    if any((c := constant(a.split()[1])) is not None and not abs(c) < SMALLEST[a.split()[0]] for a in args):
+        return "", args
+    for k, arg in enumerate(args):
+        kind, value = arg.split()
+        if value.startswith("%"):
+            new, bits = f"%nw.{name[1:]}.{k}", {"float": "f32", "double": "f64"}[kind]
+            least = {"float": "0x3810000000000000", "double": "0x0010000000000000"}[kind]
+            before += (f"{indent}{new}.abs = call {kind} @llvm.fabs.{bits}({kind} {value})\n"
+                       f"{indent}{new}.small = fcmp olt {kind} {new}.abs, {least}\n")
+            zero = "0.0"
+            if sign:
+                before += f"{indent}{new}.zero = call {kind} @llvm.copysign.{bits}({kind} 0.0, {kind} {value})\n"
+                zero = f"{new}.zero"
+            before += f"{indent}{new} = select i1 {new}.small, {kind} {zero}, {kind} {value}\n"
+            arg = f"{kind} {new}"
+        out.append(arg)
+    return before, out
 
 
 def wasm_plain(line: str, fn: str) -> str:
     """An exact constrained operation as a plain one: LLVM's wasm backend does not select them all, and wasm neither
-    traps nor rounds otherwise. Conversions below 32 bits and to unsigned wrap as x86's do."""
+    traps nor rounds otherwise."""
     m = CONSTRAINED_CALL.match(line)
     if m is None:
         raise Unsupported(f"{fn}: no plain form for {line.strip()}")
@@ -211,32 +273,49 @@ def wasm_plain(line: str, fn: str) -> str:
     tail = dbg.group(0) if dbg else ""
     if op in ("fcmp", "fcmps"):
         pred = re.fullmatch(r'metadata !"(\w+)"', args[2]).group(1)
-        return f"{indent}{name} = fcmp {pred} {args[0]}, {args[1].split()[-1]}{tail}"
+        before, args = wasm_flushed(args[:2], name, indent)
+        return f"{before}{indent}{name} = fcmp {pred} {args[0]}, {args[1].split()[-1]}{tail}"
     if op in WASM_CASTS:
-        return f"{indent}{name} = {WASM_CASTS[op]} {args[0]} to {ret}{tail}"
-    if op in ("fptosi", "fptoui") and ret in ("i8", "i16", "i32", "i64"):
-        wide = "i64" if ret == "i64" or (op, ret) == ("fptoui", "i32") else "i32"
-        if wide == ret:
-            return f"{indent}{name} = {op} {args[0]} to {ret}{tail}"
-        return (f"{indent}%nw.{name[1:]} = fptosi {args[0]} to {wide}{tail}\n"
-                f"{indent}{name} = trunc {wide} %nw.{name[1:]} to {ret}{tail}")
-    if op == "lround":
-        kind = {"float": "f32", "double": "f64"}[args[0].split()[0]]
-        return f"{indent}{name} = call {ret} @llvm.lround.{ret}.{kind}({args[0]}){tail}"
+        before, args = wasm_flushed(args[:1], name, indent, True) if op == "fpext" else ("", args)
+        return f"{before}{indent}{name} = {WASM_CASTS[op]} {args[0]} to {ret}{tail}"
+    if op in DOUBLE and ret == "double":
+        return f"{indent}{name} = {op} {args[0]}, {args[1].split()[-1]}{tail}"
     if op in WASM_CALLS:
         kind = args[0].split()[0]
-        n = 2 if op in ("maxnum", "minnum") else 1
         suffix = {"float": "f32", "double": "f64"}[kind]
-        return f"{indent}{name} = call {ret} @llvm.{op}.{suffix}({', '.join(args[:n])}){tail}"
+        before, args = wasm_flushed(args[:1], name, indent, True) if op in ("floor", "ceil") else ("", args)
+        return f"{before}{indent}{name} = call {ret} @llvm.{op}.{suffix}({args[0]}){tail}"
     raise Unsupported(f"{fn}: no plain form for {op}")
 
 
-def rewrite(ir: str, fpu: bool = True, host_libm: bool = True) -> str:
+def flush(line: str, i: int, used: set[str]) -> str:
+    m = COMPARE.search(line)
+    args, end = operands(line, m.end() - 1)
+    calls = []
+    for k in (0, 1):
+        if "%" in args[k]:
+            calls.append(f"  %nw.flush.{i}.{k} = call double @nw_fp_f64_flush({args[k]})\n")
+            args[k] = f"double %nw.flush.{i}.{k}"
+            used.add("nw_fp_f64_flush")
+    return f"{''.join(calls)}{line[:m.end()]}{', '.join(args)}{line[end - 1:]}"
+
+
+def rewrite(ir: str, fpu: bool = True, hosts: set[str] | None = None, double: bool = True,
+            host_libm: bool = True) -> str:
     lines = ir.split("\n")
     defined = {m.group(1) for line in lines if (m := DEFINE.match(line))}
     used: set[str] = set()
     wasm = WASM_TRIPLE.search(ir) is not None
     fn = None
+
+    def wrap(h: re.Match) -> str:
+        if h.group(1) in defined:
+            return h.group(0)
+        # Windows names a string constant after its text (??_C@_03JGHBODFD@pow?$AA@): renamed as ever, but no call.
+        if hosts is not None and not h.string[h.start() - 1:h.start()].isalnum():
+            hosts.add(h.group(1))
+        return "@nw_host_" + h.group(1)
+
     for i, line in enumerate(lines):
         if m := DEFINE.match(line):
             fn = m.group(1)
@@ -254,11 +333,15 @@ def rewrite(ir: str, fpu: bool = True, host_libm: bool = True) -> str:
                 lines[i] = line = line.replace(SQRT, "@nw_rz_sqrt(")
                 used.add("nw_rz_sqrt")
             if "@llvm.experimental.constrained." in line:
-                lines[i] = line = rewrite_line(line, fn, used, fpu, wasm)
+                lines[i] = line = rewrite_line(line, fn, used, fpu, double, wasm)
+                if not double and not wasm and COMPARE.search(line):
+                    lines[i] = line = flush(line, i, used)
                 if wasm and "@llvm.experimental.constrained." in line:
                     lines[i] = line = wasm_plain(line, fn)
         if "@" in line and host_libm:
-            host = HOST_REF.sub(lambda h: h.group(0) if h.group(1) in defined else "@nw_host_" + h.group(1), line)
+            host = HOST_REF.sub(wrap, LIBC.sub(r"@nw_fp_\1", line))
+            if hosts is not None:
+                hosts.update(TWIN.findall(line))
             if host != line and line.startswith("declare dllimport "):
                 host = "declare " + host[len("declare dllimport "):]
             lines[i] = host
@@ -268,6 +351,48 @@ def rewrite(ir: str, fpu: bool = True, host_libm: bool = True) -> str:
     declared = {m.group(1) for line in lines if (m := re.match(r"declare\b[^@]*@([\w.$]+)\(", line))}
     lines += [f"declare {HELPER_DECLS[n]}" for n in sorted(used - declared)]
     return "\n".join(lines)
+
+
+def unit(src: str) -> str:
+    """A source's name in the list of host calls: its path from the last src or gen folder on."""
+    parts = Path(src).as_posix().split("/")
+    start = max((i for i, p in enumerate(parts[:-1]) if p in ("src", "gen")), default=len(parts) - 1)
+    return "/".join(parts[start:])
+
+
+def host_sites(text: str) -> dict[str, int]:
+    """The call sites of each C runtime float function in a source's text, comments left out."""
+    sites: dict[str, int] = {}
+    for m in HOST_SITE.finditer(COMMENT.sub(" ", text)):
+        sites[m.group(1)] = sites.get(m.group(1), 0) + 1
+    return sites
+
+
+def host_list(path: Path = HOST_LIST) -> dict[str, dict[str, int]]:
+    """The listed host calls by unit. Every entry says whether the simulation has the call, and why that holds."""
+    with path.open("rb") as f:
+        units = tomllib.load(f).get("unit", [])
+    for u in units:
+        if not isinstance(u.get("simulation"), bool) or not u.get("why"):
+            raise Unsupported(f"{path.name}: {u.get('source')} needs simulation = true or false, and a why")
+    return {u["source"]: dict(u["calls"]) for u in units}
+
+
+def check_host(src: str, hosts: set[str], listed: dict[str, dict[str, int]]) -> None:
+    """A unit's calls into the system's C library are the listed ones, name by name and site by site."""
+    want = listed.get(unit(src), {})
+    if not hosts and not want:
+        return
+    sites = host_sites(Path(src).read_text(encoding="utf-8", errors="replace"))
+    found = {name: n for name, n in sites.items() if name in hosts or THROUGH.get(name) in hosts}
+    # Reached through a header or a macro: no site in the text, listed as 0.
+    found.update(dict.fromkeys(hosts - found.keys() - {THROUGH.get(name) for name in found}, 0))
+    if found != want:
+        def say(calls: dict[str, int]) -> str:
+            return ", ".join(f"{name} {n}" for name, n in sorted(calls.items())) or "none"
+        raise Unsupported(f"{unit(src)} calls the system's C library ({say(found)}), {HOST_LIST.name} lists "
+                          f"{say(want)}. No two systems' libraries agree to the bit: the list's head says what "
+                          "a new call needs")
 
 
 def split(args: list[str]) -> tuple[str, str]:
@@ -302,9 +427,12 @@ def main(argv: list[str]) -> int:
     r = subprocess.run([cc, *first])
     if r.returncode:
         return r.returncode
+    hosts: set[str] = set()
     try:
-        ll.write_text(rewrite(ll.read_text(encoding="utf-8"), not test and not VU0.search(Path(src).name), not test),
-                      encoding="utf-8", newline="\n")
+        ll.write_text(rewrite(ll.read_text(encoding="utf-8"), not test and not VU0.search(Path(src).name), hosts,
+                              not LIBM_UNIT.search(Path(src).as_posix()), not test), encoding="utf-8", newline="\n")
+        if not test:
+            check_host(src, hosts, host_list())
     except Unsupported as e:
         print(f"{src}: softdouble: {e}", file=sys.stderr)
         return 1

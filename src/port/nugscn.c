@@ -282,8 +282,8 @@ void ReadMaterialSet(int fh)
     }
     for (int i = 0; i < nmtls; i++) {
         struct numtl_s *mtl = gscene->mtls[i];
-        unsigned int ix = (unsigned int)(uintptr_t)mtl->next;
-        if (ix == 0xFFFFFFFF) {
+        uintptr_t ix = (uintptr_t)mtl->next;
+        if (NW_FILE_IX(mtl->next) == -1) {
             mtl->next = 0;
         } else if (ix >= 1 && ix <= 0xFFFF) {
             mtl->next = gscene->mtls[nw_gscn_ix((long long)ix - 1, nmtls)];

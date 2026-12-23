@@ -47,12 +47,13 @@ the image (WebAssembly in Node).
 The game itself, WebAssembly against the desktop build:
 
 - 72 C tests common to both, with a disc: the same result in every one (50 pass, 3 skipped; the 19 that fail need another disc or
-  an undamaged one, and fail on the desktop too). Without a disc: 75 of 75.
-- The game's memory after up to 2000 vblanks is the same, byte by byte but for addresses, in 13 of 14 levels; farm differs
-  because the original reads memory it never set.
+  an undamaged one, and fail on the desktop too). Without a disc: 81 of 81.
+- The state of the game at every vblank (`--state-hash`), 700 vblanks of each of 37 levels of an undamaged PAL v2.01: the same in
+  every level with the original movement. With N. Hanced it is the same too once the desktop computes the jump table with the
+  game's rounding; it computes it on the main thread, which rounds to nearest, so jumps can differ in the last bit.
 - 37 levels run; water, western and snow_b stop on the damaged files.
 
-Desktop: the Linux build passes 87 of 87 tests after the changes. Windows builds and passes its tests on
+Desktop: the Linux build passes 93 of 93 tests after the changes. Windows builds and passes its tests on
 GitHub (2026-12-22, before the packed files); the game was not run there.
 
 ## Not tested

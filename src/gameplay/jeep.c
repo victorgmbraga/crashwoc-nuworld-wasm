@@ -8,6 +8,7 @@
 #include "gameplay/gameplay.h"
 #include "gameplay/tweak.h"
 #include "nu_port.h"
+#include "port/nw_math.h"
 
 /* Declared by no header. */
 extern s32 VEHICLECONTROL;
@@ -84,7 +85,7 @@ bool nw_jeep_steer(uint16_t a, uint16_t b, int32_t shift, uint16_t *out)
         diff += 0x10000;
     }
     float frames = j->steer_response / 100.0f * NW_HZ(1.0f, 50.0f / 60.0f);
-    float share = 1.0f - powf(1.0f - ldexpf(1.0f, -shift), frames);
+    float share = 1.0f - nw_powf(1.0f - ldexpf(1.0f, -shift), frames);
     *out = (u16)(a + (s32)floorf(diff * share));
     return true;
 }

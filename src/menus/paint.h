@@ -9,7 +9,13 @@
 #define NW_PAINT_NARROW 0.72f
 
 typedef enum NwPaintKind { NW_PAINT_RECT, NW_PAINT_MODEL, NW_PAINT_TEXT, NW_PAINT_KINDS } NwPaintKind;
-typedef enum NwPaintLayer { NW_LAYER_BACK, NW_LAYER_PLATE, NW_LAYER_ON, NW_LAYER_COUNT } NwPaintLayer;
+typedef enum NwPaintLayer {
+    NW_LAYER_BACK,
+    NW_LAYER_PLATE,
+    NW_LAYER_PICTURE,
+    NW_LAYER_ON,
+    NW_LAYER_COUNT,
+} NwPaintLayer;
 typedef enum NwPaintAlign { NW_ALIGN_LEFT, NW_ALIGN_CENTRE, NW_ALIGN_RIGHT } NwPaintAlign;
 typedef enum NwTone {
     NW_TONE_TITLE,
@@ -54,7 +60,7 @@ typedef struct NwPaintItem {
     float x, y, w, h;
     float size, narrow;
     uint32_t rgba[4];
-    int16_t model;
+    int16_t model, picture;
     bool dark, over;
     bool raw; /* the game's encoding */
     char text[72];
@@ -83,6 +89,7 @@ float nw_paint_wide(const NwPaint *p, float size, const char *text, bool raw);
 void nw_paint_rect(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float y, float w, float h, uint32_t rgba);
 void nw_paint_shade(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float y, float w, float h,
                     const uint32_t rgba[4]);
+void nw_paint_picture(NwPaint *p, uint32_t slot, int picture, float x, float y, float w, float h, uint32_t rgba);
 void nw_paint_plate(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float y, float w, float h, uint32_t fill,
                     uint32_t frame);
 
@@ -90,7 +97,7 @@ void nw_paint_plate(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, floa
 float nw_paint_text(NwPaint *p, uint32_t slot, NwTone tone, NwPaintAlign align, float size, float x, float y,
                     float room, const char *text, bool raw);
 int nw_paint_lines(NwPaint *p, uint32_t slot, NwTone tone, NwPaintAlign align, float size, float x, float y,
-                   float room, float line, int most, const char *text);
+                   float room, float line, int most, const char *text, bool raw);
 void nw_paint_socket(NwPaint *p, NwPaintLayer layer, uint32_t slot, float x, float y, float w, float h, bool have);
 void nw_paint_model(NwPaint *p, uint32_t slot, int model, float x, float y, float size, bool have);
 void nw_paint_bar(NwPaint *p, const NwBarItem *items, int n);

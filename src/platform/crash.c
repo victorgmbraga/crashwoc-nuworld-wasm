@@ -576,6 +576,8 @@ static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
         void *at = NULL;
 #if defined(__linux__) && defined(__x86_64__)
         at = (void *)((ucontext_t *)ctx)->uc_mcontext.gregs[REG_RIP];
+#elif defined(__linux__) && defined(__aarch64__)
+        at = (void *)((ucontext_t *)ctx)->uc_mcontext.pc;
 #else
         (void)ctx;
 #endif

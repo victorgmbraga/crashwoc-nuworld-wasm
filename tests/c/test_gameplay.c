@@ -5,9 +5,6 @@
 #include <string.h>
 
 #include <SDL3/SDL.h>
-#if defined(__x86_64__) || defined(_M_X64)
-#include <xmmintrin.h>
-#endif
 
 #include "game/creature.h"
 #include "game/gametypes.h"
@@ -42,6 +39,7 @@
 #include "gameplay/tweak.h"
 #include "gameplay/vehiclehints.h"
 #include "gfx/portrait.h"
+#include "hle/fpmode.h"
 #include "nu3d/nugscn.h"
 #include "nu_port.h"
 #include "numath/numtx.h"
@@ -3997,17 +3995,13 @@ static void jet_rotor(void)
 /* The boot applies on the main thread, which rounds to nearest; the game thread rounds toward zero (port/game.c). */
 static void tweak_fpu(bool game)
 {
-#if defined(__x86_64__) || defined(_M_X64)
     static unsigned boot;
     static bool saved;
     if (!saved) {
-        boot = _mm_getcsr();
+        boot = nw_fp_get();
         saved = true;
     }
-    _mm_setcsr(game ? boot | 0xE040 : boot);
-#else
-    (void)game;
-#endif
+    nw_fp_set(game ? nw_fp_game(boot) : boot);
 }
 
 #define TWEAK_SW(f, ...) p->f = true;

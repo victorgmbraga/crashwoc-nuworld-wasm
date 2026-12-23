@@ -17,6 +17,12 @@ static int nan_main(int argc, char **argv)
 
 int main(void)
 {
+#if !defined(__x86_64__) && !defined(_M_X64)
+    const char *traps = SDL_getenv("NUWORLD_FP_TRAPS");
+    if (traps && SDL_strcmp(traps, "0") != 0) {
+        return 77;
+    }
+#endif
     if (!nw_game_init(NW_CLOCK_REALTIME, 50) || !nw_game_start(nan_main, 0, NULL)) {
         fprintf(stderr, "no game thread: %s\n", SDL_GetError());
         return 1;

@@ -9,6 +9,7 @@ void nw_srand(unsigned int seed);
 
 /* newlib's reent block; the port owns it since retail's impure_data holds an SDK code pointer (_cleanup_r). */
 static _Alignas(16) unsigned char nw_reent[1024];
+static size_t nw_rand_at; /* rand's state in it */
 void *_impure_ptr[1] = { nw_reent };
 
 int *__errno(void)
@@ -20,6 +21,15 @@ void nw_newlib_init(void)
 {
     memset(nw_reent, 0, sizeof nw_reent);
     nw_srand(1); /* retail starts from _REENT_INIT's seed 1 */
+    for (nw_rand_at = 0; nw_rand_at + 4 < sizeof nw_reent && !nw_reent[nw_rand_at]; nw_rand_at++) {
+    }
+}
+
+uint32_t nw_newlib_rand(void)
+{
+    uint32_t state;
+    memcpy(&state, nw_reent + nw_rand_at, sizeof state);
+    return state;
 }
 
 char *nw_strlwr(char *s)

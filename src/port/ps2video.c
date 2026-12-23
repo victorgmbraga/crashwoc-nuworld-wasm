@@ -14,6 +14,7 @@
 #include "port/level.h"
 #include "port/presence.h"
 #include "port/ps2video.h"
+#include "port/statehash.h"
 #include "port/trace.h"
 #include "shim/shim.h"
 
@@ -148,6 +149,7 @@ void nw_vblank_deliver(unsigned edges)
     }
     for (unsigned i = 0; i < edges; i++) {
         nw_dump_vblank(nuvideo_global_vbcnt - (int)(edges - i) + 1);
+        nw_state_hash_vblank();
         int vbs = SDL_GetAtomicInt(&nw_vbs_intc);
         if (vbs & NW_INTC_HOOKED) {
             if (vbs & NW_INTC_MASKED) {

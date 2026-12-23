@@ -8,8 +8,10 @@
 #include "game/gametypes.h"
 #include "gameplay/gameplay.h"
 #include "gameplay/menupaint.h"
+#include "gameplay/menupics.h"
 #include "gameplay/menusave.h"
 #include "gameplay/nativemenu.h"
+#include "gameplay/previews.h"
 #include "gfx/packet.h"
 #include "gfx/rndr.h"
 #include "menulayout.h"
@@ -39,14 +41,26 @@
 extern struct game_s Game;
 extern s32 LANGUAGEOPTION, TimeTrial, Level, Paused, fadeval, editor_active, ForceRestart;
 extern s32 cutmovie, new_mode, new_level, stick_bits, stick_bits_db, pause_dir;
+extern s32 Hub, last_hub, jonframe1;
+extern u8 hublevelopen[6][6];
+extern u16 plr_items, new_lev_flags;
+extern struct panelcount_s plr_lives;
 extern s32 GameMode, LivesLost, Bonus, Death, GemPath, qseed, sapphire_relics, gold_relics, platinum_relics;
 extern int nw_hz, no_default_font, PS2_REZ_W, PS2_REZ_H, PS2_VCNTR_X, PS2_VCNTR_Y;
 extern struct numtx_s numtx_identity;
 extern struct numtl_s *pause_src_mtl;
 extern struct cursor_s Cursor;
 extern struct nupad_s *Pad[2];
+struct hdata_s {
+    s8 level[6];
+    s8 i_spl[2];
+    u8 barrier;
+    u8 i_gdeb;
+    short sfx;
+};
+extern struct hdata_s HData[6];
 extern struct ldata_s *LDATA, LData[44];
-extern char *LevelName[44][6];
+extern char *LevelName[44][6], *HubName[6][6], *tBESTTIME[6];
 extern char *tRESUME[6], *tOPTIONS[6], *tWARPROOM[6], *tQUIT[6], *tRESTARTTRIAL[6], *tYES[6], *tNO[6];
 extern char *tCRYSTALS[6], *tGEMS[6], *tRELICS[6];
 extern char *tON[6], *tOFF[6], *tSURROUND[6], *tLANGUAGE[6], *LanguageName[6], *tSNEAKSHOES[6];
@@ -63,6 +77,8 @@ void GameTiming(void);
 void OpenGame(void);
 void CalculateGamePercentage(struct game_s *game);
 s32 HubFromLevel(s32 level);
+void HubSelect(struct creature_s *c);
+void MakeTimeI(s32 time, s32 hours, char *txt);
 s32 NuPs2ReadPad(struct nupad_s *pad);
 int scePadPortOpen(int port, int slot, void *addr);
 void NuRndrEndScene(void);
@@ -267,6 +283,7 @@ static void native_pause(void)
     pause();
     tap(DOWN);
     tap(DOWN);
+    tap(DOWN);
     tap(CROSS);
     CHECK(new_level == -1 && Cursor.menu == NW_MENU_NATIVE);
     tick(START);
@@ -430,8 +447,10 @@ static void newer_autosave(void)
     nw_autosave_finish();
 }
 
-static void autosave(const char *dir)
+static void autosave(const char *root)
 {
+    char dir[1024];
+    SDL_snprintf(dir, sizeof(dir), "%s/", root);
     play(14);
     nw_autosave_leave();
     to_row(NW_ROW_AUTOSAVE);
@@ -439,7 +458,7 @@ static void autosave(const char *dir)
     CHECK(!nw_autosave_enabled());
     leave();
 
-    CHECK(nw_paths_remove_tree(dir) && SDL_CreateDirectory(dir));
+    CHECK(nw_paths_remove_tree(root) && SDL_CreateDirectory(root));
     nw_saves_init(dir);
     newer_autosave();
     CHECK(!nw_menusave_set(NW_ROW_AUTOSAVE, NW_AUTOSAVE_ON) && nw_autosave_newer() && !nw_autosave_enabled());
@@ -535,6 +554,7 @@ static void native_actions(void)
 {
     play(14);
     pause();
+    tap(DOWN);
     tap(DOWN);
     tap(DOWN);
     tap(CROSS);
@@ -793,6 +813,453 @@ static void progress(void)
     Game = was;
 }
 
+static void locks(void)
+{
+    static struct creature_s far_away;
+    const struct game_s was = Game;
+    int open = 0, closed = 0;
+    play(0x25);
+    far_away.obj.pos = far_away.obj.oldpos = (struct nuvec_s){ 1000.0f, 1000.0f, 1000.0f };
+    jonframe1 = 1;
+    for (int k = 0; k < 8 * 8 * 31; k++) {
+        NwProgress p;
+        Game.relics = (u8)(k % 31);
+        for (int r = 0; r < NW_ROOMS; r++) {
+            Game.hub[r].flags = (u8)(k / 31 % 8 + r * (k / 31 / 8));
+        }
+        for (size_t i = 0; i < SDL_arraysize(Game.level); i++) {
+            Game.level[i].flags = (u16)made_up();
+        }
+        nw_menusave_progress(&p, 0x25);
+        HubSelect(&far_away);
+        for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+            const NwLevelCard *c = &p.room[i / NW_ROOM_CARDS].card[i % NW_ROOM_CARDS];
+            CHECK(c->open == (hublevelopen[i / NW_ROOM_CARDS][i % NW_ROOM_CARDS] != 0));
+            open += c->open;
+            closed += c->level >= 0 && !c->open;
+        }
+    }
+    CHECK(open > 10000 && closed > 10000);
+    Game = was;
+}
+
+static void what_a_level_has(void)
+{
+    const struct game_s was = Game;
+    NwProgress p;
+    int cards[SDL_arraysize(Game.level)] = { 0 };
+    OpenGame();
+    nw_menusave_progress(&p, 14);
+    for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+        const NwLevelCard *c = &p.room[i / NW_ROOM_CARDS].card[i % NW_ROOM_CARDS];
+        if (c->level < 0) {
+            continue;
+        }
+        const u16 flags = Game.level[c->level].flags;
+        cards[c->level]++;
+        CHECK(HubFromLevel(c->level) == i / NW_ROOM_CARDS && c->boss == ((LData[c->level].flags & 2) != 0));
+        CHECK(c->can.crystal == ((flags & 8) != 0) && c->can.crate_gem == ((flags & 0x10) != 0));
+        CHECK(c->can.relic == ((flags & 7) != 0) && c->beaten == ((flags & 0x800) != 0) && c->open);
+        CHECK((c->can.gem ? 0x20u << (c->can.gem - NW_LEVEL_GEM_CLEAR) : 0) == (flags & 0x7E0u));
+        CHECK(memcmp(&c->can, &c->won, sizeof(c->can)) == 0);
+        for (int g = 0; g < 3 && !c->boss; g++) {
+            CHECK(c->time.grade[g] == (int)LData[c->level].time[g] && c->time.grade[g] > 0);
+        }
+    }
+    for (int i = 0; i < (int)SDL_arraysize(cards); i++) {
+        CHECK(cards[i] == (Game.level[i].flags != 0));
+    }
+    Game = was;
+}
+
+static void times(void)
+{
+    char ours[16], game[32];
+    for (int i = 0; i < 200000; i++) {
+        const int time = i < 40000 ? i + 1 : (int)(made_up() % 1799999) + 1;
+        nw_card_time(ours, sizeof(ours), time);
+        MakeTimeI(time, 0, game);
+        if (strcmp(ours, game) != 0) {
+            fprintf(stderr, "%d: \"%s\", the game: \"%s\"\n", time, ours, game);
+            failures++;
+            break;
+        }
+    }
+    nw_card_time(ours, sizeof(ours), 0);
+    CHECK(strcmp(ours, "-:--.--") == 0);
+}
+
+static void play_a_level(const char *root)
+{
+    char dir[1024];
+    const struct game_s was = Game;
+    SDL_snprintf(dir, sizeof(dir), "%s/", root);
+    CHECK(nw_paths_remove_tree(root) && SDL_CreateDirectory(root));
+    nw_saves_init(dir);
+    for (int k = 0; k < 3; k++) {
+        play(k == 1 ? 0x25 : 14);
+        Hub = k == 1 ? 1 : -1;
+        last_hub = 3;
+        for (int r = 0; r < NW_ROOMS; r++) {
+            Game.hub[r].flags = 7;
+        }
+        memset(Game.level, 0, sizeof(Game.level));
+        nw_autosave_new(true);
+        nw_autosave_finish();
+        plr_items = 7;
+        new_lev_flags = k == 1 ? 0 : 0x18;
+        plr_lives.count = 9;
+        pause();
+        tap(DOWN);
+        tap(DOWN);
+        tap(CROSS);
+        tap(k == 1 ? DOWN : LEFT);
+        tick(CROSS);
+        if (k != 1) {
+            CHECK(new_level == -1);
+            tick(0);
+            tap(k == 0 ? CROSS : RIGHT);
+            tap(CROSS);
+            if (k == 0) {
+                CHECK(new_level == -1 && Hub == -1);
+                tap(RIGHT);
+                tap(CROSS);
+            }
+        }
+        const int level = k == 1 ? 18 : 10;
+        CHECK(new_level == level && Hub == HubFromLevel(level) && new_mode == -1 && TimeTrial == 0);
+        CHECK(Cursor.menu == NW_MENU_NATIVE && Paused == FULL && plr_items == 7 && last_hub == 3);
+        nw_autosave_finish();
+        struct game_s saved;
+        NwSaveNames names;
+        NwSaveTime at;
+        NwSaveMeta meta;
+        CHECK(nw_save_load_meta(dir, NW_SAVE_GAMES + k, 0, nw_saves_levels(), (uint8_t *)&saved, &names, &at, &meta) ==
+              NW_SAVE_OK);
+        CHECK(saved.lives == 9 && saved.level[14].flags == 0 && saved.level[level].flags == 0 && saved.percent == 0);
+        CHECK(memcmp(saved.level, Game.level, sizeof(saved.level)) == 0);
+        nw_autosave_leave();
+    }
+    plr_items = new_lev_flags = 0;
+    nw_saves_init(NULL);
+    Game = was;
+
+    play(0x25);
+    Hub = 0;
+    Game.hub[0].flags = 7;
+    new_lev_flags = 1;
+    pause();
+    tap(DOWN);
+    tap(DOWN);
+    tap(CROSS);
+    tap(CROSS);
+    CHECK(new_level == -1);
+    new_lev_flags = 0;
+    tap(CROSS);
+    CHECK(new_level == HData[0].level[0]);
+    Game = was;
+}
+
+#define FRAMES 3000
+
+static struct {
+    uint64_t seq;
+    const NwGpuTex *tex[NW_ROOM_CARDS + 1];
+} drawn[FRAMES];
+
+static struct {
+    SDL_malloc_func malloc;
+    SDL_calloc_func calloc;
+    SDL_realloc_func realloc;
+    SDL_free_func free;
+} heap;
+
+static SDL_AtomicInt blocks;
+
+static void *SDLCALL blocks_malloc(size_t size)
+{
+    void *p = heap.malloc(size);
+    SDL_AddAtomicInt(&blocks, p != NULL);
+    return p;
+}
+
+static void *SDLCALL blocks_calloc(size_t n, size_t size)
+{
+    void *p = heap.calloc(n, size);
+    SDL_AddAtomicInt(&blocks, p != NULL);
+    return p;
+}
+
+static void *SDLCALL blocks_realloc(void *was, size_t size)
+{
+    void *p = heap.realloc(was, size);
+    SDL_AddAtomicInt(&blocks, !was && p);
+    return p;
+}
+
+static void SDLCALL blocks_free(void *p)
+{
+    SDL_AddAtomicInt(&blocks, p ? -1 : 0);
+    heap.free(p);
+}
+
+static int picture_file(int level)
+{
+    return level % 11 == 3 ? 0 : level % 11 == 7 ? 1 : level % 5 == 0 ? 2 : 3;
+}
+
+static void picture_colour(int level, uint8_t c[4])
+{
+    c[0] = (uint8_t)(level * 7 + 10);
+    c[1] = (uint8_t)(255 - level);
+    c[2] = (uint8_t)level;
+    c[3] = 128;
+}
+
+static void picture_path(const char *root, int level, char *path, size_t size)
+{
+    SDL_snprintf(path, size, "%s/previews/%s%s.png", root, SDL_strrchr(LData[level].path, '\\') + 1,
+                 LData[level].flags & 2 ? "_boss" : "");
+}
+
+static void picture_write(const char *path, int level, int kind)
+{
+    uint8_t c[4];
+    picture_colour(level, c);
+    SDL_Surface *s = SDL_CreateSurface(kind == 2 ? 2600 : 300, kind == 2 ? 1900 : 213, SDL_PIXELFORMAT_RGBA32);
+    CHECK(s && SDL_FillSurfaceRect(s, NULL, SDL_MapSurfaceRGBA(s, c[0], c[1], c[2], 255)) && SDL_SavePNG(s, path));
+    SDL_DestroySurface(s);
+}
+
+static void picture_files(const char *root)
+{
+    char path[1024];
+    SDL_snprintf(path, sizeof(path), "%s/previews", root);
+    CHECK(nw_paths_remove_tree(root) && SDL_CreateDirectory(path));
+    for (int level = 0; level < NW_LEVELS; level++) {
+        const int kind = picture_file(level);
+        picture_path(root, level, path, sizeof(path));
+        if (kind == 1) {
+            CHECK(SDL_SaveFile(path, "none", 4));
+        } else if (kind > 1) {
+            picture_write(path, level, kind);
+        }
+    }
+}
+
+static void picture_list(NwPaint *p, int room, int chosen)
+{
+    nw_paint_begin(p, 1280.0f, nw_menupaint_letters);
+    for (int i = -1; i < NW_ROOM_CARDS - (room == NW_ROOMS - 1); i++) {
+        nw_paint_picture(p, (uint32_t)(i + 1), HData[room].level[i < 0 ? chosen : i], 0.0f, 0.0f, 10.0f, 10.0f,
+                         0xFFFFFFFFu);
+    }
+}
+
+static void picture_render(int frames)
+{
+    static NwGpuJob *jobs;
+    static uint32_t cap;
+    const NwPacket *prev, *p = nw_packet_take_pair(&prev);
+    const uint32_t n = nw_gpu_take(p->seq, &jobs, &cap);
+    for (uint32_t i = 0; i < n; i++) {
+        if (jobs[i].op != NW_GPU_FREE_TEX) {
+            continue;
+        }
+        NwGpuTex *t = jobs[i].obj;
+        for (int f = 0; f < frames; f++) {
+            for (size_t k = 0; k < SDL_arraysize(drawn[f].tex) && drawn[f].seq >= p->seq; k++) {
+                CHECK(drawn[f].tex[k] != t);
+            }
+        }
+        nw_tex_free(&t->tex);
+        SDL_free(t);
+    }
+}
+
+static void picture_frame(const NwPaint *p, int frame, uint64_t *last)
+{
+    const uint64_t before = nw_menupics_ready();
+    nw_menupics_want(p);
+    const uint64_t now = nw_menupics_ready();
+    uint64_t asked = 0;
+    int tids[NW_ROOM_CARDS + 1];
+    memset(&drawn[frame], 0, sizeof(drawn[frame]));
+    for (int i = 0; i < p->n; i++) {
+        const int level = p->item[i].picture;
+        NwMenuPic pic = { 0 };
+        const bool there = nw_menupics_get(level, &pic);
+        asked |= UINT64_C(1) << level;
+        CHECK(there == ((now >> level & 1) != 0) && (!there || picture_file(level) > 1));
+        CHECK(there || !((before & *last) >> level & 1));
+        tids[i] = pic.tid;
+        if (!there) {
+            continue;
+        }
+        const NwGpuTex *t = drawn[frame].tex[i] = nw_rndr_texture(pic.tid);
+        uint8_t c[4];
+        picture_colour(level, c);
+        CHECK(t && t->tex.nlevels > 1 && memcmp(t->tex.levels[t->tex.nlevels - 1].texels, c, 4) == 0);
+        CHECK(t && pic.width == (int)t->tex.levels[0].width && pic.height == (int)t->tex.levels[0].height);
+        CHECK(pic.width == (picture_file(level) == 2 ? 1024 : 300));
+        for (int j = 0; j < i; j++) {
+            CHECK((tids[j] == pic.tid) == (p->item[j].picture == level));
+        }
+    }
+    *last = asked;
+    if (frame && made_up() % 3 == 0) {
+        picture_render(frame);
+    }
+    drawn[frame].seq = nw_packet_publish(0);
+}
+
+static void picture_level_start(void)
+{
+    NuTexInit();
+    NuMtlRelease();
+    CHECK(nw_menupics_ready() == 0);
+}
+
+static bool picture_wanted(const NwPaint *list, int level)
+{
+    for (int i = 0; i < 60; i++) {
+        nw_menupics_want(list);
+        SDL_Delay(1);
+    }
+    return nw_menupics_ready() >> level & 1;
+}
+
+static void pictures(const char *root)
+{
+    static NwPaint list;
+    char path[1024];
+    int memory = 0;
+    SDL_GetMemoryFunctions(&heap.malloc, &heap.calloc, &heap.realloc, &heap.free);
+    CHECK(SDL_SetMemoryFunctions(blocks_malloc, blocks_calloc, blocks_realloc, blocks_free));
+    picture_files(root);
+    nw_previews_init(root);
+    for (int run = 0; run < 6; run++) {
+        const bool fast = run & 1;
+        const int frames = fast ? FRAMES / 3 : FRAMES;
+        int room = 0, chosen = 0, changes = 0;
+        uint64_t last = 0;
+        picture_level_start();
+        for (int f = 0; f < frames; f++) {
+            if (made_up() % (fast ? 40 : 90) == 0) {
+                room = (room + (made_up() & 1 ? 1 : NW_ROOMS - 1)) % NW_ROOMS;
+                changes++;
+            }
+            chosen = made_up() % 8 == 0 ? (int)(made_up() % 5) : chosen;
+            if (made_up() % 400 == 0) {
+                picture_level_start();
+                last = 0;
+            }
+            picture_list(&list, room, chosen);
+            picture_frame(&list, f, &last);
+            if (made_up() % 3 == 0) {
+                picture_render(f + 1);
+            }
+            if (fast) {
+                SDL_Delay(2);
+            }
+        }
+        for (int i = 0; i < 2000; i++) {
+            bool all = true;
+            picture_frame(&list, frames - 1, &last);
+            for (int k = 0; k < list.n; k++) {
+                all &= picture_file(list.item[k].picture) < 2 || (nw_menupics_ready() >> list.item[k].picture & 1);
+            }
+            if (all) {
+                break;
+            }
+            CHECK(i < 1999);
+            SDL_Delay(1);
+        }
+        CHECK(changes > 10);
+        picture_level_start();
+        for (int i = 0; i < 3; i++) {
+            nw_packet_publish(0);
+            picture_render(0);
+        }
+        CHECK(run < 2 || SDL_GetAtomicInt(&blocks) == memory);
+        memory = SDL_GetAtomicInt(&blocks);
+    }
+
+    int large = 0;
+    while (picture_file(large) != 2 || LData[large].hub < 0) {
+        large++;
+    }
+    nw_paint_begin(&list, 1280.0f, nw_menupaint_letters);
+    nw_paint_picture(&list, 0, large, 0.0f, 0.0f, 10.0f, 10.0f, 0xFFFFFFFFu);
+    nw_menupics_want(&list);
+    picture_level_start();
+    memory = SDL_GetAtomicInt(&blocks);
+    SDL_Delay(500);
+    CHECK(SDL_GetAtomicInt(&blocks) == memory);
+
+    uint64_t last = 0;
+    const int some = HData[0].level[4];
+    CHECK(picture_file(some) > 1);
+    picture_level_start();
+    picture_list(&list, 0, 4);
+    for (int i = 0; i < 2000 && !nw_menupics_ready(); i++) {
+        picture_frame(&list, 0, &last);
+        SDL_Delay(1);
+    }
+    CHECK(nw_menupics_ready() >> some & 1);
+    nw_paint_begin(&list, 1280.0f, nw_menupaint_letters);
+    int missing = -1;
+    for (int level = 0; level < NW_LEVELS; level++) {
+        missing = picture_file(level) == 0 && !(LData[level].flags & 2) && LData[level].hub >= 0 ? level : missing;
+    }
+    CHECK(missing >= 0);
+    nw_paint_picture(&list, 0, missing, 0.0f, 0.0f, 10.0f, 10.0f, 0xFFFFFFFFu);
+    picture_path(root, missing, path, sizeof(path));
+    for (int k = 0; k < 2; k++) {
+        CHECK(picture_wanted(&list, missing) == (k == 1));
+        picture_write(path, missing, 3);
+        CHECK(picture_wanted(&list, missing) == (k == 1));
+        picture_level_start();
+    }
+    CHECK(SDL_RemovePath(path) && !picture_wanted(&list, missing));
+    picture_write(path, missing, 3);
+    CHECK(!picture_wanted(&list, missing));
+    play(14);
+    pause();
+    CHECK(picture_wanted(&list, missing));
+    leave();
+    picture_level_start();
+
+    uint64_t twelve = 0;
+    nw_paint_begin(&list, 1280.0f, nw_menupaint_letters);
+    for (int level = 0; level < NW_LEVELS && list.n < 14; level++) {
+        if (picture_file(level) == 3) {
+            nw_paint_picture(&list, (uint32_t)level, level, 0.0f, 0.0f, 10.0f, 10.0f, 0xFFFFFFFFu);
+        }
+    }
+    for (int i = 0; i < 400; i++) {
+        nw_menupics_want(&list);
+        twelve = i == 340 ? nw_menupics_ready() : twelve;
+        CHECK(i < 340 || nw_menupics_ready() == twelve);
+        SDL_Delay(1);
+    }
+    int ready = 0;
+    for (int level = 0; level < NW_LEVELS; level++) {
+        ready += (int)(twelve >> level & 1);
+    }
+    CHECK(list.n == 14 && ready == NW_MENUPICS);
+    picture_level_start();
+
+    nw_previews_init(NULL);
+    for (int i = 0; i < 20; i++) {
+        nw_menupics_want(&list);
+        SDL_Delay(1);
+    }
+    CHECK(nw_menupics_ready() == 0);
+    picture_level_start();
+    CHECK(SDL_SetMemoryFunctions(heap.malloc, heap.calloc, heap.realloc, heap.free));
+}
+
 static NwMenuView view;
 
 static void layout_letters(const NwPaint *paint, const char *what)
@@ -880,6 +1347,44 @@ static void layout_options(NwMenuIn *in)
     }
 }
 
+static void layout_levels(NwMenuIn *in, NwProgress *p)
+{
+    static const float widths[] = { 960.0f, 1120.0f, 1280.0f, 1706.0f, 2560.0f };
+    static NwPaint paint;
+    const struct game_s was = Game;
+    const NwMenuIn before = *in;
+    for (int k = 0; k < (int)SDL_arraysize(widths) * 8; k++) {
+        const int save = k / 2 % 4;
+        OpenGame();
+        for (int i = 0; i < NW_LEVELS; i++) {
+            Game.level[i].flags &= (u16)(save == 0 ? 0 : save == 3 ? 0xFFFF : made_up() & (made_up() | 0x18));
+            Game.level[i].time[0].itime = save == 0 ? 0 : save == 3 ? 1799999 : made_up() % 200000;
+        }
+        for (int r = 0; r < NW_ROOMS; r++) {
+            Game.hub[r].flags = (u8)(save == 0 ? 0 : save == 3 ? 7 : made_up() & 7);
+        }
+        nw_menusave_progress(p, 14);
+        SDL_strlcpy(p->name, "WWWWWWWW", sizeof(p->name));
+        in->width = widths[k / 8];
+        in->pictures = k & 1 ? UINT64_MAX : 0;
+        for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+            p->start = (NwPlace){ i / NW_ROOM_CARDS, i % NW_ROOM_CARDS };
+            if (p->room[p->start.room].card[p->start.card].level < 0) {
+                continue;
+            }
+            NwMenu menu;
+            char what[96];
+            nw_menu_open(&menu, in, NW_SCREEN_LEVELS, 0);
+            nw_menu_draw(&menu, in, &paint);
+            SDL_snprintf(what, sizeof(what), "room %d, card %d, language %d, width %.0f, save %d", p->start.room,
+                         p->start.card, in->language, in->width, save);
+            layout_letters(&paint, what);
+        }
+    }
+    *in = before;
+    Game = was;
+}
+
 static void layout(void)
 {
     nw_settings_defaults(&view.s);
@@ -915,6 +1420,13 @@ static void layout(void)
                                       .relics = tRELICS[l], .on = tON[l], .off = tOFF[l], .surround = tSURROUND[l],
                                       .language = tLANGUAGE[l] };
                 memcpy(words.languages, LanguageName, sizeof(words.languages));
+                for (int i = 0; i < NW_LEVELS; i++) {
+                    words.levels[i] = LevelName[i][l];
+                }
+                for (int i = 0; i < NW_ROOMS; i++) {
+                    words.rooms[i] = HubName[i][l];
+                }
+                words.best_time = tBESTTIME[l];
                 for (int k = 0; k < (int)SDL_arraysize(widths) * 2; k++) {
                     NwMenuIn in = { .language = l, .in_hub = level == 0x25, .time_trial = k & 1, .desktop = "WINDOWS",
                                     .version = "NUWORLD V10.10.10 TEST 1234567-DIRTY",
@@ -937,6 +1449,11 @@ static void layout(void)
                     if (!won && level == 14 && !(k & 1)) {
                         layout_options(&in);
                         layout_buttons(&in);
+                    }
+                    if (!won && level == 14 && k == 0) {
+                        layout_levels(&in, &p);
+                        nw_menusave_progress(&p, level);
+                        SDL_strlcpy(p.name, wide, sizeof(p.name));
                     }
                 }
             }
@@ -1084,8 +1601,15 @@ int main(int argc, char **argv)
     native_from_outside();
     native_disturbed();
     progress();
+    locks();
+    what_a_level_has();
+    times();
     layout();
     whole_picture();
+    if (argc == 2) {
+        play_a_level(argv[1]);
+        pictures(argv[1]);
+    }
     SDL_Quit();
     return failures ? 1 : 0;
 }

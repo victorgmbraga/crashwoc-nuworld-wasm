@@ -10,6 +10,7 @@
 #include "nu_port.h"
 #include "numath/nutrig.h"
 #include "nups2/ps2ctl.h"
+#include "port/nw_math.h"
 
 extern struct MoveInfo CrashMoveInfo;
 extern struct gtimer_s GameTimer;
@@ -145,13 +146,13 @@ void nw_slide_spin_loop(const struct creature_s *plr, u16 *hdg)
         NW_DEVIATION(movement.crash.slide_spin);
         if (hdg) {
             short off = plr->obj.pad_speed > 0.0f ? (short)(u16)(*hdg - nw_ss_heading) : 0;
-            float share = 1.0f - powf(0.75f, c->slide_spin_steer / 100.0f * NW_HZ(1.0f, 50.0f / 60.0f));
+            float share = 1.0f - nw_powf(0.75f, c->slide_spin_steer / 100.0f * NW_HZ(1.0f, 50.0f / 60.0f));
             nw_ss_heading = (u16)(nw_ss_heading + (int)(off * share));
             *hdg = nw_ss_heading;
-            bank = c->slide_spin_steer > 0 ? sinf(off * (6.2831855f / 65536.0f)) : 0.0f;
+            bank = c->slide_spin_steer > 0 ? nw_sinf(off * (6.2831855f / 65536.0f)) : 0.0f;
         }
         float a = (hdg ? *hdg : plr->obj.hdg) * (6.2831855f / 65536.0f);
-        float forward = plr->obj.mom.x * sinf(a) + plr->obj.mom.z * cosf(a);
+        float forward = plr->obj.mom.x * nw_sinf(a) + plr->obj.mom.z * nw_cosf(a);
         in_speed = in_speed < nw_ss_hold ? nw_ss_hold : in_speed;
         float accel = NW_HZ(0.0216f, 0.015000001f);
         if (forward < nw_ss_hold && in_f_friction < accel) {
@@ -162,7 +163,7 @@ void nw_slide_spin_loop(const struct creature_s *plr, u16 *hdg)
         NW_DEVIATION(movement.crash.slide_spin);
         in_speed = in_speed < nw_ss_jump ? nw_ss_jump : in_speed;
     }
-    nw_ss_bank += (bank - nw_ss_bank) * (1.0f - powf(0.65f, NW_HZ(1.0f, 50.0f / 60.0f)));
+    nw_ss_bank += (bank - nw_ss_bank) * (1.0f - nw_powf(0.65f, NW_HZ(1.0f, 50.0f / 60.0f)));
 }
 
 static void nw_ss_flat(float v[3], const float up[3], const float *other)
@@ -190,22 +191,22 @@ void nw_slide_spin_lean(struct creature_s *c, s32 count)
     NW_DEVIATION(movement.crash.slide_spin);
     const float rad = 6.2831855f / 65536.0f, deg = 3.1415927f / 180.0f;
     float x = plr->obj.xrot * rad, z = plr->obj.zrot * rad, h = nw_ss_heading * rad;
-    float up[3] = { -sinf(z), cosf(z) * cosf(x), cosf(z) * sinf(x) };
-    float fw[3] = { sinf(h), 0.0f, cosf(h) };
-    float side[3] = { cosf(h), 0.0f, -sinf(h) };
+    float up[3] = { -nw_sinf(z), nw_cosf(z) * nw_cosf(x), nw_cosf(z) * nw_sinf(x) };
+    float fw[3] = { nw_sinf(h), 0.0f, nw_cosf(h) };
+    float side[3] = { nw_cosf(h), 0.0f, -nw_sinf(h) };
     nw_ss_flat(fw, up, NULL);
     nw_ss_flat(side, up, fw);
     float tf = nw_ss_ramp * m->slide_spin_lean * deg, ts = nw_ss_ramp * nw_ss_bank * m->slide_spin_bank * deg;
     float u[3];
     for (int i = 0; i < 3; i++) {
-        u[i] = (up[i] * cosf(tf) + fw[i] * sinf(tf)) * cosf(ts) + side[i] * sinf(ts);
+        u[i] = (up[i] * nw_cosf(tf) + fw[i] * nw_sinf(tf)) * nw_cosf(ts) + side[i] * nw_sinf(ts);
     }
     float ux = u[0] < -1.0f ? -1.0f : u[0] > 1.0f ? 1.0f : u[0];
     nw_ss_xrot = plr->obj.xrot;
     nw_ss_zrot = plr->obj.zrot;
     nw_ss_tilted = true;
-    plr->obj.xrot = (u16)(int)lroundf(atan2f(u[2], u[1]) / rad);
-    plr->obj.zrot = (u16)(int)lroundf(atan2f(-ux, sqrtf(1.0f - ux * ux)) / rad);
+    plr->obj.xrot = (u16)(int)lroundf(nw_atan2f(u[2], u[1]) / rad);
+    plr->obj.zrot = (u16)(int)lroundf(nw_atan2f(-ux, sqrtf(1.0f - ux * ux)) / rad);
 }
 
 void nw_slide_spin_unlean(void)
