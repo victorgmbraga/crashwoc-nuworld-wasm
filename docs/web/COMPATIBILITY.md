@@ -26,8 +26,20 @@ Everything under *Not tested* is expected to work or not, and nothing more.
 | Pixels against the desktop | 30 frames, 5 levels: 0 differ | 15 frames, 3 levels: 0 differ (before the last optimisations) | - |
 | Five and ten minutes of play | yes | not run | - |
 
-Import of a real image, in Chromium only: the 444 MB file is read in place and refused at its damaged file. With the four
-hashes replaced in a private copy of the page, it is imported whole in 6 seconds.
+Added on 2026-12-23, with a real 444 MB image. It has four damaged files and is refused for them; the runs below used a private
+copy of the page with those four hashes replaced (`web/tests/disc.spec.mjs`):
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| Import, packed | yes | yes | yes |
+| Level from the packed copy | yes | yes | - |
+| Check and link without a copy; nothing of the disc stored | yes | yes | yes |
+| Level from the image after the file is picked again | yes | yes | - |
+| Level through a remembered handle | yes, with a handle of the page's own storage: a test cannot use the dialog | no such API | no such API |
+| The file goes while the game runs: the page says so | yes, imitated | not run | not run |
+
+After 200 and 600 vblanks of castle and jungle, the game's memory is the same but for addresses with loose files, packed files and
+the image (WebAssembly in Node).
 
 The game itself, WebAssembly against the desktop build:
 
@@ -37,7 +49,8 @@ The game itself, WebAssembly against the desktop build:
   because the original reads memory it never set.
 - 37 levels run; water, western and snow_b stop on the damaged files.
 
-Desktop: the Linux build passes 87 of 87 tests after the changes. **Windows was not built.**
+Desktop: the Linux build passes 87 of 87 tests after the changes. Windows builds and passes its tests on
+GitHub (2026-12-22, before the packed files); the game was not run there.
 
 ## Not tested
 
@@ -49,7 +62,8 @@ Desktop: the Linux build passes 87 of 87 tests after the changes. **Windows was 
 | A physical gamepad, rumble | only the browser's Gamepad API, simulated |
 | Edge, Opera, Brave | the same engine as Chromium |
 | Cloudflare Pages, GitHub Pages, Netlify themselves | nothing was published. Their header behaviour was imitated locally; `web/nginx.conf` ran in a real Nginx |
-| The GitHub workflow | it has never run on GitHub. Its build and C tests were repeated in a clean copy with an empty environment |
 | Import of an undamaged disc; PAL v2.01, USA v1.01 | no such image |
+| The permission dialog of a remembered disc file; a `.bin` with its `.cue` without a copy | no test can press the dialog; no such image |
+| A disc file on a phone, a network drive or a USB drive | no such device |
 | Import of a save from a memory card image in the browser | no card image |
 | Playing the game from start to end | |

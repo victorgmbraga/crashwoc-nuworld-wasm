@@ -1,10 +1,11 @@
+import { forget, linked, open, remember, supported } from './link.js';
 import { size, t, translate } from './text.js';
 import { touchPad } from './touch.js';
 import { unzip, zip } from './zip.js';
 
 const DATA = '/opfs/nuworld';
 const STAMP = 'disc/.nuworld-disc';
-const DISC_BYTES = 450 << 20;
+const DISC_BYTES = 400 << 20; // packed: 340 MB (USA v1.00) to 390 MB (PAL)
 const NOT_DATA = ['disc', 'disc.partial', 'disc.old', 'import']; // what an export leaves out
 const RESTORES = /^(saves|profiles)\/|^settings\.toml$/;
 
@@ -88,11 +89,15 @@ function say(text, good = false) {
 }
 
 async function refresh() {
-  const disc = await files('exists', { path: STAMP });
+  const link = await linked();
+  const disc = Boolean(link) || await files('exists', { path: STAMP });
   $('setup').hidden = disc;
+  $('linked').hidden = !link;
+  $('linked').textContent = link ? t.linked(link.name) : '';
   $('play').disabled = !disc;
   $('import').disabled = false;
-  $('import').textContent = disc ? t.replaceDisc : t.importDisc;
+  $('import').textContent = disc && !link ? t.replaceDisc : t.importDisc;
+  $('link').disabled = false;
   $('remove').disabled = !disc;
   const { usage = 0, quota = 0 } = await navigator.storage.estimate?.() ?? {};
   $('usage').textContent = quota ? t.usage(size(usage), size(quota), await navigator.storage.persisted?.()) : '';
@@ -126,25 +131,25 @@ async function exclusive(work) {
   return navigator.locks ? navigator.locks.request('nuworld-data', { ifAvailable: true }, body) : body(true);
 }
 
-async function importDisc(picked) {
+function imageOf(picked) {
   const cue = picked.find((f) => /\.cue$/i.test(f.name));
-  const image = cue || picked.find((f) => /\.(iso|bin|img)$/i.test(f.name)) || picked[0];
   if (cue && picked.length < 2) {
     throw new Error(t.noCue);
   }
-  navigator.storage.persist?.().then(refresh); // Firefox asks the player: no reason to wait
-  const { usage = 0, quota = Infinity } = await navigator.storage.estimate?.() ?? {};
-  if (quota - usage < DISC_BYTES && !await files('exists', { path: STAMP })) {
-    throw new Error(t.noSpace(size(DISC_BYTES), size(quota - usage)));
-  }
+  return cue || picked.find((f) => /\.(iso|bin|img)$/i.test(f.name)) || picked[0];
+}
+
+// Work on a disc image with its bar and its Cancel button. false: cancelled.
+async function withBar(title, args, picked) {
   let cancelled = false;
+  $('doing').textContent = title;
   $('progress').hidden = false;
   $('setup').hidden = true;
   $('bar').value = 0;
   $('amount').textContent = '';
   $('cancel').onclick = () => { cancelled = true; };
   try {
-    const { exited } = await run(['--import', `/picked/${image.name}`, '--data-dir', DATA], {
+    const { exited } = await run([...args, '--data-dir', DATA], {
       picked,
       onprogress: (done, total) => {
         $('bar').value = total ? done / total : 0;
@@ -153,16 +158,61 @@ async function importDisc(picked) {
       },
     });
     const { code, error } = await exited;
+    if (code !== 0 && !cancelled) {
+      throw new Error(error);
+    }
     if (cancelled) {
       say(t.cancelled);
-    } else if (code !== 0) {
-      throw new Error(error);
-    } else {
-      say(t.imported, true);
     }
+    return !cancelled;
   } finally {
     $('progress').hidden = true;
   }
+}
+
+async function importDisc(picked) {
+  const image = imageOf(picked);
+  navigator.storage.persist?.().then(refresh); // Firefox asks the player: no reason to wait
+  const { usage = 0, quota = Infinity } = await navigator.storage.estimate?.() ?? {};
+  if (quota - usage < DISC_BYTES && !await files('exists', { path: STAMP })) {
+    throw new Error(t.noSpace(size(DISC_BYTES), size(quota - usage)));
+  }
+  if (await withBar(t.importing, ['--import', `/picked/${image.name}`], picked)) {
+    await forget();
+    say(t.imported, true);
+  }
+}
+
+// Plays from the picked file itself: it is read whole once, to check it, and never copied.
+async function linkDisc(picked, handles) {
+  const image = imageOf(picked);
+  const copied = await files('exists', { path: STAMP });
+  if (copied && !confirm(t.dropCopy)) {
+    return false;
+  }
+  if (!await withBar(t.checking, ['--disc', `/picked/${image.name}`, '--verify'], picked)) {
+    return false;
+  }
+  await remember(image.name, picked, handles);
+  if (copied) {
+    await files('remove', { path: 'disc' });
+  }
+  say(handles ? t.linkedNow : t.linkedAsk, true);
+  return true;
+}
+
+// The files of the linked disc, none when the player gave none. The browser asks for its permission, or for the files.
+async function linkedFiles(link) {
+  const kept = await open();
+  if (kept) {
+    return { picked: kept };
+  }
+  say(t.pickAgain(link.name));
+  const picked = await pick($('disc-file'));
+  if (picked.length) {
+    say('');
+  }
+  return { picked, handles: null };
 }
 
 async function exportData() {
@@ -260,7 +310,14 @@ async function fullscreen() {
   screen.orientation?.lock?.('landscape').catch(() => {});
 }
 
-async function play() {
+async function play(link, picked, handles) {
+  // Another file, or a changed one, is checked as the first time.
+  if (link && !link.same(picked)) {
+    if (!await linkDisc(picked, handles)) {
+      return;
+    }
+    link = await linked();
+  }
   const canvas = document.createElement('canvas');
   canvas.tabIndex = 0;
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -271,15 +328,21 @@ async function play() {
   wake();
   let wakeLock = null;
   try {
-    game = await run(['--data-dir', DATA, ...(test.get('args') || '').split(' ').filter(Boolean)], {
+    game = await run([...(link ? ['--disc', `/picked/${link.name}`] : []), '--data-dir', DATA, ...(test.get('args') || '').split(' ').filter(Boolean)], {
       canvas,
+      picked,
       onstate: (state, value) => {
         if (state === 'running') {
           $('loading').hidden = true;
           document.documentElement.dataset.game = 'running';
         } else if (state === 'volume') {
           $('volume').value = value;
+        } else if (state === 'unreadable') {
+          $('lost-text').textContent = t.unreadable;
+          $('lost').hidden = false;
+          silence(true);
         } else if (state === 'lost') {
+          $('lost-text').textContent = t.lost;
           $('lost').hidden = !value;
           silence(value || document.hidden);
         } else if (state === 'memory') {
@@ -384,7 +447,28 @@ async function start() {
     return;
   }
 
-  $('play').onclick = () => exclusive(play);
+  $('play').onclick = async () => {
+    // Before the lock: the browser shows its dialogs only right after a click.
+    const link = await linked();
+    const { picked, handles } = link ? await linkedFiles(link) : { picked: [] };
+    if (!link || picked.length) {
+      await exclusive(() => play(link, picked, handles));
+    }
+  };
+  $('link').onclick = async () => {
+    let handles = null, picked;
+    if (supported) {
+      handles = await showOpenFilePicker({ multiple: true, types: [{ description: 'PS2', accept: { 'application/octet-stream': ['.iso', '.bin', '.cue', '.img'] } }] })
+        .catch((e) => { if (e.name !== 'AbortError') { throw e; } return []; });
+      picked = await Promise.all(handles.map((h) => h.getFile()));
+    } else {
+      picked = await pick($('disc-file'));
+    }
+    if (picked.length) {
+      say('');
+      await exclusive(() => linkDisc(picked, handles));
+    }
+  };
   $('import').onclick = async () => {
     const picked = await pick($('disc-file'));
     if (picked.length) {
@@ -405,7 +489,10 @@ async function start() {
       await exclusive(() => importCard(picked));
     }
   };
-  $('remove').onclick = () => confirm(t.removeSure) && exclusive(() => files('remove', { path: 'disc' }));
+  $('remove').onclick = () => confirm(t.removeSure) && exclusive(async () => {
+    await forget();
+    await files('remove', { path: 'disc' });
+  });
 
   $('volume').oninput = (e) => game?.module?._nw_web_set_volume(Number(e.target.value));
   $('volume').onchange = () => stage.querySelector('canvas')?.focus();

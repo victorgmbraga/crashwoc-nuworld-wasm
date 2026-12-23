@@ -217,12 +217,28 @@ set(NW_VFS_SOURCES
   src/vfs/manifest.c
   src/vfs/rnc.c
   src/vfs/sha256.c
+  src/vfs/store.c
   src/vfs/verify.c
   src/vfs/vfs.c)
+FetchContent_Declare(miniz
+  GIT_REPOSITORY https://github.com/richgel999/miniz.git
+  GIT_TAG 3.1.2
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(miniz)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/miniz/miniz_export.h "#define MINIZ_EXPORT\n")
+add_library(nuworld_miniz STATIC
+  ${miniz_SOURCE_DIR}/miniz.c
+  ${miniz_SOURCE_DIR}/miniz_tdef.c
+  ${miniz_SOURCE_DIR}/miniz_tinfl.c
+  ${miniz_SOURCE_DIR}/miniz_zip.c)
+target_include_directories(nuworld_miniz SYSTEM PUBLIC ${miniz_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/gen/miniz)
+target_compile_definitions(nuworld_miniz PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+
 add_library(nuworld_vfs STATIC ${NW_VFS_SOURCES})
 target_include_directories(nuworld_vfs PUBLIC src)
 target_compile_options(nuworld_vfs PRIVATE -Wall -Wextra)
-target_link_libraries(nuworld_vfs PUBLIC SDL3::SDL3)
+target_link_libraries(nuworld_vfs PUBLIC SDL3::SDL3 PRIVATE nuworld_miniz)
 if(EMSCRIPTEN)
   target_sources(nuworld_vfs PRIVATE src/web/file.c)
 endif()
@@ -294,28 +310,17 @@ target_link_libraries(nuworld_save PUBLIC SDL3::SDL3)
 
 # The browser loads the newest version by itself.
 if(NOT EMSCRIPTEN)
-FetchContent_Declare(miniz
-  GIT_REPOSITORY https://github.com/richgel999/miniz.git
-  GIT_TAG 3.1.2
-  GIT_SHALLOW TRUE
-  SOURCE_SUBDIR none)
 FetchContent_Declare(monocypher
   GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
   GIT_TAG 4.0.3
   GIT_SHALLOW TRUE
   SOURCE_SUBDIR none)
-FetchContent_MakeAvailable(miniz monocypher)
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/miniz/miniz_export.h "#define MINIZ_EXPORT\n")
+FetchContent_MakeAvailable(monocypher)
 add_library(nuworld_updater_deps STATIC
-  ${miniz_SOURCE_DIR}/miniz.c
-  ${miniz_SOURCE_DIR}/miniz_tdef.c
-  ${miniz_SOURCE_DIR}/miniz_tinfl.c
-  ${miniz_SOURCE_DIR}/miniz_zip.c
   ${monocypher_SOURCE_DIR}/src/monocypher.c
   ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c)
-target_include_directories(nuworld_updater_deps SYSTEM PUBLIC ${miniz_SOURCE_DIR}
-  ${CMAKE_CURRENT_BINARY_DIR}/gen/miniz ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
-target_compile_definitions(nuworld_updater_deps PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+target_include_directories(nuworld_updater_deps SYSTEM PUBLIC ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
+target_link_libraries(nuworld_updater_deps PUBLIC nuworld_miniz)
 
 add_library(nuworld_updater STATIC
   src/updater/apply.c
@@ -469,7 +474,7 @@ if(NUWORLD_FUZZ)
   add_library(nuworld_vfs_fuzz STATIC ${NW_VFS_SOURCES} ${NW_SAVE_SOURCES} src/gfx/vif.c)
   target_include_directories(nuworld_vfs_fuzz PUBLIC src)
   target_compile_options(nuworld_vfs_fuzz PRIVATE -Wall -Wextra -fsanitize=fuzzer-no-link ${nw_fuzz_flags})
-  target_link_libraries(nuworld_vfs_fuzz PUBLIC SDL3::SDL3)
+  target_link_libraries(nuworld_vfs_fuzz PUBLIC SDL3::SDL3 nuworld_miniz)
   add_executable(nuworld_fuzz_vfs tests/fuzz/fuzz_vfs.c)
   target_compile_options(nuworld_fuzz_vfs PRIVATE -Wall -Wextra -fsanitize=fuzzer ${nw_fuzz_flags})
   target_link_options(nuworld_fuzz_vfs PRIVATE -fsanitize=fuzzer ${nw_fuzz_flags})

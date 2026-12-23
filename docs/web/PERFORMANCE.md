@@ -46,13 +46,32 @@ are the same: 30 frames of 5 levels, no pixel differs from the desktop's.
 |---|---|
 | WebAssembly memory | 192 MB, never grew |
 | Chromium's page process, playing | about 280 to 320 MB |
-| Import of a 444 MB image | read in slices at about 60 MB/s; never whole in memory |
+| Import of a 444 MB image | read in slices; never whole in memory |
 
 `soak.mjs` played castle for 5 and for 10 minutes, with a change of level on the way: no error,
 and the page process stayed between 273 and 338 MB, back to 289 after 6 minutes. WebGL objects stay the same in number.
 
 Closing the game used to keep about 125 MB each time (SDL leaves nameless listeners on the page); the page now starts anew, and
 four rounds of play end where they began (290 and 283 MB).
+
+## The disc
+
+USA v1.00, 437 MB of files, on the four cores of the test machine:
+
+| | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| Storage: packed copy | 340.8 MB (-22 %) | the same | the same |
+| Storage: without a copy | none | none | none |
+| Import, packed (6 s in Chromium when it was not) | 15 s | 36 s | 13 s |
+| First check without a copy | 7 to 8 s | 8 s | 8 s |
+| Play pressed to first picture, packed copy | 1.3 s | 1.7 s | - |
+| Play pressed to first picture, from the image | 1.8 to 2.8 s | 2.4 s | - |
+
+Playing castle from the image, 20 seconds needed 7 reads of 128 KB for the music, the slowest 7 ms (Firefox: 8 reads, 3 ms). The
+sound in Chromium had no gaps beside the packed copy's (1 of 1275 samples silent, against 0 of 1291).
+
+Packing more would gain little: the music is 227 MB of ADPCM, which deflate shrinks by 17 %. LZMA would save some 35 MB more
+at several times the unpacking time.
 
 ## Download
 

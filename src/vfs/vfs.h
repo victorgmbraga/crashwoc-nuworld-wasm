@@ -64,7 +64,7 @@ bool nw_vfs_overlay(NwVfs *vfs, const char *dir, void (*conflict)(void *user, co
 void nw_vfs_overlay_each(const NwVfs *vfs, const char *prefix,
                          void (*fn)(void *user, const char *rest, const char *path), void *user);
 
-/* Free with SDL_free. */
+/* For nw_store_open: a packed file or one of an image is no plain file. Free with SDL_free. */
 char *nw_vfs_resolve(const NwVfs *vfs, const char *game_path);
 
 NwVfsFile *nw_vfs_open(const NwVfs *vfs, const char *game_path, NwVfsMode mode);

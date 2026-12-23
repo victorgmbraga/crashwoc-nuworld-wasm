@@ -13,6 +13,7 @@
 #include "vfs/manifest.h"
 #include "vfs/rnc.h"
 #include "vfs/sha256.h"
+#include "vfs/store.h"
 #include "vfs/verify.h"
 #include "vfs/vfs.h"
 
@@ -531,6 +532,146 @@ static void test_import(void)
         nw_iso_free(&iso);
         nw_disc_close(&disc);
     }
+#undef AT
+}
+
+/* Reads a stream every way the game does and compares: whole, in odd steps, and jumping between far places. */
+static bool stream_is(SDL_IOStream *io, const uint8_t *want, size_t size)
+{
+    bool ok = io && SDL_GetIOSize(io) == (Sint64)size;
+    uint8_t *got = malloc(size + 1);
+    ok = ok && SDL_ReadIO(io, got, size + 1) == size && SDL_GetIOStatus(io) == SDL_IO_STATUS_EOF && memcmp(got, want, size) == 0;
+    ok = ok && SDL_SeekIO(io, 0, SDL_IO_SEEK_SET) == 0;
+    for (size_t at = 0, step = 1; ok && at < size; at += step, step = step * 7 % 200003 + 1) {
+        step = SDL_min(step, size - at);
+        ok = SDL_ReadIO(io, got, step) == step && memcmp(got, want + at, step) == 0;
+    }
+    for (size_t i = 0, at = 12345; ok && i < 200 && size > 2048; i++, at = (at * 31 + 977) % (size - 2048)) {
+        at %= size - 2048;
+        ok = SDL_SeekIO(io, (Sint64)at, SDL_IO_SEEK_SET) == (Sint64)at && SDL_ReadIO(io, got, 2048) == 2048 &&
+             memcmp(got, want + at, 2048) == 0;
+    }
+    free(got);
+    return ok;
+}
+
+static void test_packed(void)
+{
+    static const size_t sizes[] = { 0, 1, NW_STORE_BLOCK - 1, NW_STORE_BLOCK, NW_STORE_BLOCK + 1, 9 * NW_STORE_BLOCK + 77 };
+    uint8_t *data = malloc(sizes[5]);
+    uint32_t noise = 1;
+    NwPacker *packer = nw_packer_create();
+    CHECK(packer);
+    for (size_t i = 0; i < sizes[5]; i++) { /* blocks that shrink and blocks that do not */
+        noise = noise * 1664525u + 1013904223u;
+        data[i] = (i / NW_STORE_BLOCK) % 3 == 1 ? (uint8_t)(noise >> 24) : (uint8_t)(i / 100);
+    }
+    for (size_t i = 0; i < SDL_arraysize(sizes); i++) {
+        const char *path = scratch_path("one.bin" NW_STORE_PACKED);
+        SDL_IOStream *out = SDL_IOFromFile(path, "wb");
+        NwPack *p = nw_pack_begin(packer, out, sizes[i]);
+        size_t first = SDL_min(sizes[i], (size_t)4 * NW_STORE_BLOCK);
+        CHECK(p && nw_pack_write(p, data, first) && nw_pack_write(p, data + first, sizes[i] - first));
+        CHECK(nw_pack_end(p) && SDL_CloseIO(out));
+        SDL_IOStream *in = nw_store_open(path);
+        CHECK(stream_is(in, data, sizes[i]));
+        SDL_CloseIO(in);
+    }
+
+    size_t size;
+    const char *path = scratch_path("one.bin" NW_STORE_PACKED);
+    uint8_t *file = SDL_LoadFile(path, &size);
+    CHECK(file && size < sizes[5] * 2 / 3);
+    /* Cut short or with another table it does not open; a block with a wrong bit fails when it is read. */
+    SDL_SaveFile(path, file, size - 1);
+    CHECK_FAILS(nw_store_open(path), "is damaged: import the disc again");
+    SDL_SaveFile(path, file, 20);
+    CHECK_FAILS(nw_store_open(path), "is damaged");
+    file[size - 1] ^= 0x40;
+    SDL_SaveFile(path, file, size);
+    CHECK_FAILS(nw_store_open(path), "is damaged");
+    file[size - 1] ^= 0x40;
+    file[60] ^= 0xff;
+    SDL_SaveFile(path, file, size);
+    CHECK_FAILS(nw_store_load(path, &size), "damaged");
+    SDL_free(file);
+
+    SDL_IOStream *out = SDL_IOFromConstMem(data, 1);
+    CHECK(!nw_pack_begin(packer, out, 10));
+    SDL_CloseIO(out);
+    out = SDL_IOFromDynamicMem();
+    NwPack *p = nw_pack_begin(packer, out, 10);
+    CHECK(p && nw_pack_write(p, data, 5));
+    CHECK_FAILS(nw_pack_write(p, data, 5), "whole blocks");
+    CHECK_FAILS(nw_pack_end(p), "ends early");
+    SDL_CloseIO(out);
+    nw_packer_destroy(packer);
+    free(data);
+}
+
+static void test_store(void)
+{
+    TestManifest t;
+    NwDisc disc;
+    NwIso iso;
+    NwVfs vfs;
+    Spec spec = { pal_cnf, 0, 0, 0, false };
+    char root[1024], path[1024], image[1024];
+
+#define AT(name) (SDL_snprintf(path, sizeof(path), "%s%s", root, name), path)
+    SDL_snprintf(root, sizeof(root), "%s/store/", scratch);
+    SDL_strlcpy(image, scratch_path("spec.iso"), sizeof(image));
+    manifest_build(&t);
+    if (!open_spec(&spec, &disc, &iso)) {
+        CHECK(!"open_spec");
+        return;
+    }
+
+    /* Packed: the files have the suffix, the game does not see it. */
+    nw_extract_packed(true);
+    CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL));
+    nw_extract_packed(false);
+    CHECK(exists(AT("disc/LEVELS/B/HUB/HUB.GSC" NW_STORE_PACKED)) && !exists(AT("disc/LEVELS/B/HUB/HUB.GSC")));
+    CHECK(nw_extract_has_disc(root) && nw_extract_verify(root, &t.m, NULL, NULL));
+    SDL_zero(vfs);
+    CHECK(nw_vfs_mount(&vfs, NW_VFS_DISC, AT("disc")));
+    CHECK(vfs.mounts[NW_VFS_DISC].count == iso.count - 1); /* all but DUMMY.DAT */
+    for (int i = 0; i < 2; i++) {
+        uint8_t got[GSC_SIZE + 1];
+        NwVfsFile *f = nw_vfs_open(&vfs, "cdrom0:\\levels\\b\\hub\\hub.gsc;1", NW_VFS_READ);
+        CHECK(f && nw_vfs_size(f) == GSC_SIZE && nw_vfs_read(f, got, sizeof(got)) == GSC_SIZE &&
+              memcmp(got, gsc_data, GSC_SIZE) == 0);
+        CHECK(f && nw_vfs_seek(f, -100, 2) == GSC_SIZE - 100 && nw_vfs_read(f, got, 50) == 50 &&
+              memcmp(got, gsc_data + GSC_SIZE - 100, 50) == 0);
+        nw_vfs_close(f);
+        f = nw_vfs_open(&vfs, "cdrom0:\\EMPTY.BIN;1", NW_VFS_READ);
+        CHECK(f && nw_vfs_size(f) == 0 && nw_vfs_read(f, got, 1) == 0);
+        nw_vfs_close(f);
+        CHECK(!nw_vfs_open(&vfs, "cdrom0:\\DUMMY.DAT;1", NW_VFS_READ));
+        CHECK(!nw_vfs_open(&vfs, "cdrom0:\\levels\\b\\hub\\hub.gsc;1", NW_VFS_WRITE));
+        nw_vfs_shutdown(&vfs);
+        if (i == 0) {
+            /* The image in place of the disc/ folder, which is not touched. */
+            CHECK(nw_store_use_image(image, t.known) && nw_store_image() == &t.m);
+            CHECK(nw_paths_remove_tree(AT("disc")) && nw_extract_has_disc(root));
+            CHECK(nw_extract_verify(root, &t.m, NULL, NULL));
+            CHECK(nw_extract_manifest(root, nw_disc_manifests) == &t.m);
+            CHECK(nw_vfs_init(&vfs, root) && vfs.manifest == &t.m && vfs.mounts[NW_VFS_DISC].count == iso.count - 1);
+        }
+    }
+    nw_store_drop_image();
+    CHECK(!nw_store_image() && !nw_extract_has_disc(root));
+    nw_iso_free(&iso);
+    nw_disc_close(&disc);
+
+    CHECK_FAILS(nw_store_use_image(scratch_path("nowhere.iso"), t.known), "nowhere.iso");
+    t.hex[2][0] = t.hex[2][0] == '0' ? '1' : '0';
+    CHECK(nw_store_use_image(image, t.known)); /* only the full check reads every file */
+    CHECK_FAILS(nw_store_verify_image(NULL, NULL), "LEVELS/B/HUB/HUB.GSC: SHA-256");
+    t.entries[2].size++;
+    CHECK_FAILS(nw_store_use_image(image, t.known), "HUB.GSC is 4100 bytes, expected 4101");
+    CHECK(!nw_store_image());
+    CHECK_FAILS(nw_store_verify_image(NULL, NULL), "no disc image");
 #undef AT
 }
 
@@ -1074,6 +1215,8 @@ int main(int argc, char *argv[])
     test_verify();
     test_refused();
     test_import();
+    test_packed();
+    test_store();
     test_paths();
     test_map();
     test_vfs();

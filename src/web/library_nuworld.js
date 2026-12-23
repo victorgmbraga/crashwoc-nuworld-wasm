@@ -23,6 +23,7 @@ addToLibrary({
       return part.byteLength;
     }, (e) => {
       err(`file read: ${e}`);
+      nwPage()['onstate']?.('unreadable', 1);
       return -1;
     }),
 

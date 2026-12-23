@@ -4,6 +4,7 @@
 
 #include "vfs/rnc.h"
 #include "vfs/sha256.h"
+#include "vfs/store.h"
 
 #include "vfs/canon_table.inc"
 
@@ -99,7 +100,7 @@ uint8_t *nw_canon_apply(const NwCanonTable *table, const NwCanonFile *file, cons
 uint8_t *nw_canon_load(const NwCanonTable *table, const NwCanonFile *file, const char *path, size_t *size)
 {
     size_t n = 0;
-    uint8_t *raw = path ? SDL_LoadFile(path, &n) : NULL;
+    uint8_t *raw = path ? nw_store_load(path, &n) : NULL;
     if (path && !raw) {
         return NULL;
     }

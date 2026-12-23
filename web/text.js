@@ -1,15 +1,22 @@
 // The page's words. The game has its own languages.
 const words = {
   en: {
-    setupTitle: 'Your disc', play: 'Play', importDisc: 'Import disc…', replaceDisc: 'Import another disc…',
+    setupTitle: 'Your disc', play: 'Play', importDisc: 'Import disc…', replaceDisc: 'Import another disc…', linkDisc: 'Play without copying…',
     setupText: 'NuWorld needs your own copy of the PS2 game (USA v1.00 or v1.01, or PAL): an .iso, or a .bin with its .cue. ' +
-      'The file is read on this device and never uploaded. About 450 MB of browser storage is used.',
-    importing: 'Importing the disc', cancel: 'Cancel', cancelled: 'The import was cancelled.', imported: 'The disc is ready.',
+      'The file is read on this device and never uploaded. Import makes a packed copy in the browser (340 to 390 MB): the file is not needed again. ' +
+      'Play without copying takes no space, but the file has to stay on this device.',
+    checking: 'Checking the disc', linked: (name) => `The game is read from ${name}, without a copy.`,
+    linkedNow: 'The disc is ready. Keep the file where it is.',
+    linkedAsk: 'The disc is ready. This browser cannot remember files: it asks for this one again each time you open the page.',
+    pickAgain: (name) => `Pick ${name} again to play.`,
+    dropCopy: 'Play from the file and remove the copy of the disc from this browser? Your saves stay.',
+    unreadable: 'The disc file can no longer be read: it was moved or changed, or its drive is gone. Close the game and pick the file again.',
+    importing: 'Importing the disc', cancel: 'Cancel', cancelled: 'Cancelled.', imported: 'The disc is ready.',
     data: 'Saves and data', dataText: 'Saves, settings and profiles are kept in this browser. Export them to keep a copy: ' +
       'the .zip has the same files as the desktop version\'s data folder.',
     usage: (used, quota, kept) => `${used} used of ${quota}. ${kept ? 'The browser keeps it until you remove it.' : 'The browser may clear it when space runs out: export your saves.'}`,
     exportData: 'Export data', importData: 'Import data…', importCard: 'Import PS2 save…', removeDisc: 'Remove the disc',
-    removeSure: 'Remove the imported disc from this browser? Your saves stay.', nothing: 'There is nothing to export yet.',
+    removeSure: 'Remove the disc from this browser? Your file and your saves stay.', nothing: 'There is nothing to export yet.',
     restored: (n) => `${n} files restored.`, badZip: 'This .zip holds no NuWorld data.', cardDone: 'The save was imported.',
     controls: 'Controls', controlsText: 'Gamepads work too: press a button after connecting one. Everything can be changed in the game: Options, Controls.',
     keys: [['Move', 'W A S D / arrows'], ['Jump (✕)', 'Space'], ['Crouch (○)', 'C / K'], ['Spin (□)', 'E / J'], ['Mask, status (△)', 'F / I'], ['L1 / R1', 'Q / Left Shift'], ['Pause', 'Enter / Esc'], ['Select', 'Tab']],
@@ -28,15 +35,22 @@ const words = {
     memory: 'The device ran out of memory.',
   },
   pt: {
-    setupTitle: 'Seu disco', play: 'Jogar', importDisc: 'Importar disco…', replaceDisc: 'Importar outro disco…',
+    setupTitle: 'Seu disco', play: 'Jogar', importDisc: 'Importar disco…', replaceDisc: 'Importar outro disco…', linkDisc: 'Jogar sem copiar…',
     setupText: 'O NuWorld precisa da sua própria cópia do jogo de PS2 (EUA v1.00 ou v1.01, ou PAL): um .iso, ou um .bin com o .cue. ' +
-      'O arquivo é lido neste aparelho e nunca é enviado. São usados cerca de 450 MB do armazenamento do navegador.',
-    importing: 'Importando o disco', cancel: 'Cancelar', cancelled: 'A importação foi cancelada.', imported: 'O disco está pronto.',
+      'O arquivo é lido neste aparelho e nunca é enviado. Importar guarda uma cópia compactada no navegador (340 a 390 MB) e dispensa o arquivo. ' +
+      'Jogar sem copiar não ocupa espaço, mas o arquivo precisa continuar neste aparelho.',
+    checking: 'Conferindo o disco', linked: (name) => `O jogo é lido de ${name}, sem cópia.`,
+    linkedNow: 'O disco está pronto. Deixe o arquivo onde ele está.',
+    linkedAsk: 'O disco está pronto. Este navegador não consegue lembrar arquivos: ele pedirá este de novo a cada vez que você abrir a página.',
+    pickAgain: (name) => `Escolha ${name} de novo para jogar.`,
+    dropCopy: 'Jogar pelo arquivo e remover a cópia do disco deste navegador? Os saves ficam.',
+    unreadable: 'O arquivo do disco não pode mais ser lido: ele foi movido ou alterado, ou a unidade foi desconectada. Feche o jogo e escolha o arquivo de novo.',
+    importing: 'Importando o disco', cancel: 'Cancelar', cancelled: 'Cancelado.', imported: 'O disco está pronto.',
     data: 'Saves e dados', dataText: 'Saves, ajustes e perfis ficam neste navegador. Exporte para guardar uma cópia: ' +
       'o .zip tem os mesmos arquivos da pasta de dados da versão para computador.',
     usage: (used, quota, kept) => `${used} usados de ${quota}. ${kept ? 'O navegador mantém tudo até você remover.' : 'O navegador pode apagar tudo se faltar espaço: exporte seus saves.'}`,
     exportData: 'Exportar dados', importData: 'Importar dados…', importCard: 'Importar save de PS2…', removeDisc: 'Remover o disco',
-    removeSure: 'Remover o disco importado deste navegador? Os saves ficam.', nothing: 'Ainda não há nada para exportar.',
+    removeSure: 'Remover o disco deste navegador? Seu arquivo e seus saves ficam.', nothing: 'Ainda não há nada para exportar.',
     restored: (n) => `${n} arquivos restaurados.`, badZip: 'Este .zip não tem dados do NuWorld.', cardDone: 'O save foi importado.',
     controls: 'Controles', controlsText: 'Controles (gamepads) também funcionam: aperte um botão depois de conectar. Tudo pode ser trocado no jogo: Options, Controls.',
     keys: [['Mover', 'W A S D / setas'], ['Pular (✕)', 'Espaço'], ['Abaixar (○)', 'C / K'], ['Girar (□)', 'E / J'], ['Máscara, status (△)', 'F / I'], ['L1 / R1', 'Q / Shift esquerdo'], ['Pausa', 'Enter / Esc'], ['Select', 'Tab']],
