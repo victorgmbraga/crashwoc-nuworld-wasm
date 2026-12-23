@@ -74,7 +74,8 @@ function(nw_web_app target)
   file(GLOB page CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/*)
   add_custom_command(OUTPUT ${web}/sw.js
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/web/dist.py --build ${CMAKE_CURRENT_BINARY_DIR}
-      --out ${web} --version ${PROJECT_VERSION}
-    DEPENDS ${target} ${page} ${CMAKE_CURRENT_SOURCE_DIR}/tools/web/dist.py VERBATIM)
+      --out ${web} --version ${PROJECT_VERSION} --emscripten ${EMSCRIPTEN_ROOT_PATH}
+    DEPENDS ${target} ${page} ${CMAKE_CURRENT_SOURCE_DIR}/tools/web/dist.py
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py VERBATIM)
   add_custom_target(nuworld_web ALL DEPENDS ${web}/sw.js)
 endfunction()

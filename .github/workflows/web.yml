@@ -52,3 +52,22 @@ jobs:
           name: crashwoc-nuworld-web
           path: build/web-release/web/
           include-hidden-files: true
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web-release/web/
+
+  # The program only, checked for game data above: the player brings the disc.
+  pages:
+    needs: web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

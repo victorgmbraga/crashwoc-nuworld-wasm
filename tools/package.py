@@ -94,10 +94,10 @@ def fetch_tags():
     return dict(re.findall(r"FetchContent_Declare\((\w+)\s+GIT_REPOSITORY\s+\S+\s+GIT_TAG\s+(\S+)", cmake_text()))
 
 
-def notices(build, extra=()):
+def notices(build, extra=(), base=NOTICES, head=NOTICES_HEAD):
     tags = fetch_tags()
-    parts = [NOTICES_HEAD]
-    for name, fetch, licence, url, file in (*NOTICES, *extra):
+    parts = [head]
+    for name, fetch, licence, url, file in (*base, *extra):
         path = build / "_deps" / f"{fetch.lower()}-src" / file if fetch else REPO / file
         title = name.format(tag=tags.get(fetch))
         parts.append(f"\n{'=' * 78}\n{title} ({licence})\n{url}\n{'=' * 78}\n\n")
