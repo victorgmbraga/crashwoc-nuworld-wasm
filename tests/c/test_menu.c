@@ -553,7 +553,9 @@ static void native_actions(void)
     play(0x25);
     pause();
     tap(UP);
-    tap(UP);
+    if (nw_menu_desktop()) {
+        tap(UP);
+    }
     tap(CROSS);
     tap(UP);
     tap(CROSS);
@@ -947,11 +949,9 @@ static void layout(void)
     Game = was;
 }
 
-int main(int argc, char **argv)
+/* The row that leaves to the desktop, which a browser does not have. */
+static void desktop_row(void)
 {
-    CHECK(argc == 2);
-    nw_rev = 0;
-    CHECK(SDL_Init(SDL_INIT_EVENTS));
     struct nupad_s pad = { 0 };
     pad.paddata_db = 0x40; /* confirm */
 
@@ -1048,8 +1048,21 @@ int main(int argc, char **argv)
     ProcMenu(&cursor, &pad);
     CHECK(cursor.menu == 0 && cursor.y == cursor.y_max && !quit_event());
     nw_rev = 0;
+}
 
-    cursor = open_menu(4);
+int main(int argc, char **argv)
+{
+    CHECK(argc == 2);
+    nw_rev = 0;
+    CHECK(SDL_Init(SDL_INIT_EVENTS));
+
+    if (nw_menu_desktop()) {
+        desktop_row();
+    }
+    LANGUAGEOPTION = 0;
+    TimeTrial = 0;
+
+    struct cursor_s cursor = open_menu(4);
     CHECK(cursor.y_max == 4); /* autosave before DONE */
     cursor = open_menu(8);
     CHECK(cursor.y_max == 1);

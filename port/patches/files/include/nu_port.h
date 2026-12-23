@@ -129,6 +129,14 @@ float nw_ee_fdiv(float a, float b);
 #define NW_HOST_LOOSE_CALLS
 #endif
 
+/* An AI script's function (creature_s *, nuvec_s *), of which some take fewer: WebAssembly calls only the exact type. */
+#if defined(NW_HOST) && defined(__wasm__)
+int nw_loose_call(void *fn, void *a, void *b);
+#define NW_LOOSE_CALL(type, fn, a, b) nw_loose_call((void *)(fn), a, b)
+#else
+#define NW_LOOSE_CALL(type, fn, a, b) ((type)(fn))(a, b)
+#endif
+
 /* A local retail reads after returning (a looping sound's position): the EE stack keeps it, the host makes it static. */
 #ifdef NW_HOST
 #define NW_HOST_KEPT static

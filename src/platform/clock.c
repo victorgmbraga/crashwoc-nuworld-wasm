@@ -1,5 +1,10 @@
 #include "platform/clock.h"
 
+#define NW_PACER_EARLY (2 * SDL_NS_PER_MS) /* the display's frames come a little early or late */
+#define NW_CLOCK_HELD_MS 20
+
+static SDL_AtomicInt nw_clock_held;
+
 uint64_t nw_pacer_next(uint64_t next, uint64_t now, uint64_t period)
 {
     return next && now < next + period ? next + period : now + period;
@@ -17,6 +22,20 @@ void nw_pacer_wait(NwPacer *p, unsigned hz)
         now = SDL_GetTicksNS();
     }
     p->next = nw_pacer_next(p->next, now, SDL_NS_PER_SECOND / hz);
+}
+
+bool nw_pacer_due(NwPacer *p, unsigned hz)
+{
+    if (!hz) {
+        p->next = 0;
+        return true;
+    }
+    uint64_t now = SDL_GetTicksNS();
+    if (p->next > now + NW_PACER_EARLY) {
+        return false;
+    }
+    p->next = nw_pacer_next(p->next, now, SDL_NS_PER_SECOND / hz);
+    return true;
 }
 
 unsigned nw_clock_due(NwClockTiming *t, uint64_t now)
@@ -52,6 +71,11 @@ static void nw_clock_emit(NwClock *c, unsigned n)
     SDL_UnlockMutex(c->lock);
 }
 
+void nw_clock_hold(bool on)
+{
+    SDL_SetAtomicInt(&nw_clock_held, on);
+}
+
 static int SDLCALL nw_clock_run(void *arg)
 {
     NwClock *c = arg;
@@ -62,6 +86,12 @@ static int SDLCALL nw_clock_run(void *arg)
         SDL_UnlockMutex(c->lock);
         if (quit) {
             return 0;
+        }
+        if (SDL_GetAtomicInt(&nw_clock_held)) {
+            SDL_Delay(NW_CLOCK_HELD_MS);
+            c->timing.t0 = SDL_GetTicksNS();
+            c->timing.k = 0;
+            continue;
         }
         uint64_t deadline = nw_clock_deadline(&c->timing), now = SDL_GetTicksNS();
         if (now < deadline) {

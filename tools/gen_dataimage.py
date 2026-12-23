@@ -332,11 +332,11 @@ class Types:
         tag = d.get("typedef")
         kind = d["kind"]
         if tag in ADDR_TYPEDEFS:
-            return 4, 4, 8, 8
+            return 4, 4, nwclang.HOST_POINTER, nwclang.HOST_POINTER
         if tag:
             raise GenError(f"{tag} has no data image rule")
         if kind in ("pointer", "fnptr"):
-            return 4, 4, 8, 8
+            return 4, 4, nwclang.HOST_POINTER, nwclang.HOST_POINTER
         if kind in ("int", "enum", "float"):
             n = d["size"]
             return n, n, n, n
@@ -1136,7 +1136,7 @@ def render_unit(image: Image, unit: nwunits.Unit) -> str:
             continue
         checks.append(f'_Static_assert(sizeof({expr}) == {size}, "{r.name}");')
     if checks:
-        lines += ["", "/* The host layouts the generator assumed (libclang, x86_64-linux-gnu). */", *checks]
+        lines += ["", "/* The host layouts the generator assumed (libclang). */", *checks]
     return "\n".join(lines) + "\n"
 
 

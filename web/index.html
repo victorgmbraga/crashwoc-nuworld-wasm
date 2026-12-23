@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#1b1410">
+  <meta name="referrer" content="no-referrer">
+  <!-- Nothing leaves the device: the page may only talk to its own origin. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; form-action 'none'; base-uri 'none'">
+  <title>CrashWOC: NuWorld</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-256.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="home">
+    <header>
+      <img src="icons/icon.svg" alt="" width="72" height="72">
+      <div>
+        <h1>CrashWOC: NuWorld</h1>
+        <p id="version" class="dim"></p>
+      </div>
+    </header>
+
+    <p id="message" role="alert" hidden></p>
+
+    <section id="setup" hidden>
+      <h2 data-t="setupTitle"></h2>
+      <p data-t="setupText"></p>
+    </section>
+
+    <section id="progress" hidden>
+      <h2 data-t="importing"></h2>
+      <progress id="bar" max="1" value="0"></progress>
+      <p id="amount" class="dim"></p>
+      <button id="cancel" data-t="cancel"></button>
+    </section>
+
+    <div id="actions">
+      <button id="play" class="big" data-t="play" disabled></button>
+      <button id="import" class="big" data-t="importDisc" disabled></button>
+    </div>
+
+    <details id="data">
+      <summary data-t="data"></summary>
+      <p class="dim" data-t="dataText"></p>
+      <p id="usage" class="dim"></p>
+      <div class="row">
+        <button id="export" data-t="exportData"></button>
+        <button id="restore" data-t="importData"></button>
+        <button id="card" data-t="importCard"></button>
+        <button id="remove" data-t="removeDisc" class="danger"></button>
+      </div>
+    </details>
+
+    <details>
+      <summary data-t="controls"></summary>
+      <table id="keys"></table>
+      <p class="dim" data-t="controlsText"></p>
+    </details>
+
+    <footer class="dim">
+      <p data-t="legal"></p>
+      <p><a href="LICENSE.txt">GPL-3.0</a> · <a href="https://github.com/denzi-gh/crashwoc-nuworld" rel="noreferrer" data-t="source"></a></p>
+    </footer>
+  </main>
+
+  <div id="stage" hidden>
+    <div id="loading" role="status"><div class="spinner"></div><p data-t="loading"></p></div>
+    <div id="bar-top">
+      <label><span aria-hidden="true">🔊</span>
+        <input id="volume" type="range" min="0" max="100" value="100">
+      </label>
+      <button id="touch-toggle" data-t="touch"></button>
+      <button id="fullscreen" data-t="fullscreen"></button>
+      <button id="quit" data-t="quit"></button>
+    </div>
+    <div id="touch" hidden></div>
+    <div id="lost" hidden><p data-t="lost"></p></div>
+  </div>
+
+  <input id="disc-file" type="file" accept=".iso,.bin,.cue,.img" multiple hidden>
+  <input id="data-file" type="file" accept=".zip" hidden>
+  <input id="card-file" type="file" accept=".ps2,.psu,.mcr,.mc2,.bin,.zip" hidden>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

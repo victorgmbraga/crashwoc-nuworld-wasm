@@ -56,6 +56,26 @@
       "displayName": "Release (clang, MSVC target)",
       "inherits": "msvc-base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "web-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "condition": { "type": "notEquals", "lhs": "$env{EMSDK}", "rhs": "" }
+    },
+    {
+      "name": "web-debug",
+      "displayName": "Debug (WebAssembly, Emscripten)",
+      "inherits": "web-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "web-release",
+      "displayName": "Release (WebAssembly, Emscripten)",
+      "inherits": "web-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
@@ -64,6 +84,8 @@
     { "name": "asan", "configurePreset": "asan" },
     { "name": "fuzz", "configurePreset": "fuzz" },
     { "name": "msvc-debug", "configurePreset": "msvc-debug" },
-    { "name": "msvc-release", "configurePreset": "msvc-release" }
+    { "name": "msvc-release", "configurePreset": "msvc-release" },
+    { "name": "web-debug", "configurePreset": "web-debug" },
+    { "name": "web-release", "configurePreset": "web-release" }
   ]
 }

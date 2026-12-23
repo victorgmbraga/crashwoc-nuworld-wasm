@@ -16,6 +16,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(EMSCRIPTEN)
+  include(cmake/web.cmake)
+endif()
+
 option(NUWORLD_SYSTEM_SDL3 "Use an installed SDL3 instead of building the pinned release" OFF)
 option(NUWORLD_TESTS "Build the C tests (ctest)" ON)
 option(NUWORLD_DECOMP "Generate and compile the decomp units (needs Python 3.11+ with libclang)" ON)
@@ -72,7 +76,7 @@ endif()
 if(NUWORLD_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
-else()
+elseif(NOT EMSCRIPTEN)
   # Debug builds allocate nothing below 4 GB (src/platform/highheap.c); ASan keeps its own layout.
   add_compile_definitions($<$<CONFIG:Debug>:NW_HIGH_HEAP>)
 endif()
@@ -91,7 +95,8 @@ add_library(nuworld_imgui STATIC
   ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(nuworld_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-target_compile_definitions(nuworld_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+target_compile_definitions(nuworld_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+  $<$<BOOL:${EMSCRIPTEN}>:IMGUI_IMPL_OPENGL_ES3>)
 target_compile_options(nuworld_imgui PRIVATE -fno-exceptions -fno-rtti)
 target_link_libraries(nuworld_imgui PUBLIC SDL3::SDL3 ${CMAKE_DL_LIBS})
 
@@ -129,7 +134,7 @@ endfunction()
 add_executable(crashwoc-nuworld
   src/main.c
   src/platform/audio.c
-  src/platform/crash.c
+  $<IF:$<BOOL:${EMSCRIPTEN}>,src/web/crash.c,src/platform/crash.c>
   src/platform/display.c
   src/platform/droptarget.c
   src/platform/gpu.c
@@ -187,7 +192,7 @@ add_library(nuworld_port STATIC
   src/hle/eedouble.c
   src/hle/eefpu.c
   src/platform/clock.c
-  src/platform/http.c
+  $<IF:$<BOOL:${EMSCRIPTEN}>,src/web/http.c,src/platform/http.c>
   src/platform/update.c
   src/port/stub.c
   src/port/funcmap.c
@@ -218,6 +223,9 @@ add_library(nuworld_vfs STATIC ${NW_VFS_SOURCES})
 target_include_directories(nuworld_vfs PUBLIC src)
 target_compile_options(nuworld_vfs PRIVATE -Wall -Wextra)
 target_link_libraries(nuworld_vfs PUBLIC SDL3::SDL3)
+if(EMSCRIPTEN)
+  target_sources(nuworld_vfs PRIVATE src/web/file.c)
+endif()
 
 add_library(nuworld_gfx STATIC
   src/gfx/gem.c
@@ -284,6 +292,8 @@ target_include_directories(nuworld_save PUBLIC src)
 target_compile_options(nuworld_save PRIVATE -Wall -Wextra)
 target_link_libraries(nuworld_save PUBLIC SDL3::SDL3)
 
+# The browser loads the newest version by itself.
+if(NOT EMSCRIPTEN)
 FetchContent_Declare(miniz
   GIT_REPOSITORY https://github.com/richgel999/miniz.git
   GIT_TAG 3.1.2
@@ -331,6 +341,7 @@ if(MINGW)
   target_link_options(nuworld-updater PRIVATE -static-libstdc++)
 endif()
 add_dependencies(crashwoc-nuworld nuworld-updater)
+endif()
 
 if(NUWORLD_TESTS)
   enable_testing()
@@ -352,11 +363,13 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_interp PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_interp PRIVATE nuworld_gfx)
   add_test(NAME interp COMMAND nuworld_test_interp)
+  if(NOT EMSCRIPTEN) # reads the depth back, which WebGL cannot; web/tests draws in browsers
   add_executable(nuworld_test_particle_gl tests/c/test_particle_gl.c src/gfx/gl.c src/gfx/vu.c)
   target_compile_options(nuworld_test_particle_gl PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_particle_gl PRIVATE nuworld_gfx)
   add_test(NAME particle-gl COMMAND nuworld_test_particle_gl)
   set_tests_properties(particle-gl PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   add_executable(nuworld_test_settings tests/c/test_settings.c)
   target_compile_options(nuworld_test_settings PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_settings PRIVATE nuworld_frontend)
@@ -373,10 +386,12 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_menus PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_menus PRIVATE nuworld_menus nuworld_frontend)
   add_test(NAME menus COMMAND nuworld_test_menus ${CMAKE_CURRENT_SOURCE_DIR}/src/menus)
+  if(NOT EMSCRIPTEN) # no local sockets in a browser
   add_executable(nuworld_test_discord tests/c/test_discord.c)
   target_compile_options(nuworld_test_discord PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_discord PRIVATE nuworld_frontend)
   add_test(NAME discord COMMAND nuworld_test_discord)
+  endif()
   add_executable(nuworld_test_presence tests/c/test_presence.c)
   target_compile_options(nuworld_test_presence PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_presence PRIVATE nuworld_frontend)
@@ -389,6 +404,7 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_update PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_update PRIVATE nuworld_port)
   add_test(NAME update COMMAND nuworld_test_update)
+  if(NOT EMSCRIPTEN)
   add_executable(nuworld_test_updater tests/c/test_updater.c)
   target_compile_options(nuworld_test_updater PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_updater PRIVATE nuworld_updater)
@@ -398,7 +414,8 @@ if(NUWORLD_TESTS)
   target_link_libraries(nuworld_test_log PRIVATE nuworld_port ${CMAKE_DL_LIBS})
   nw_symbols(nuworld_test_log)
   add_test(NAME log COMMAND nuworld_test_log)
-  if(NUWORLD_DECOMP)
+  endif()
+  if(NUWORLD_DECOMP AND NOT EMSCRIPTEN)
     set(nw_crash_state "state: no frame drawn yet.*game thread: not started.*")
     set(nw_crash_last "last log lines:.*the report's last lines hold")
     set(nw_crash_segv "CRASH: [^\n]* at nw_crash_test_fault\\+0x[0-9a-f]+ .*stack:.*nw_crash_test\\+.*")
@@ -474,4 +491,7 @@ endif()
 
 if(NUWORLD_DECOMP)
   include(cmake/decomp.cmake)
+endif()
+if(EMSCRIPTEN)
+  nw_web_targets()
 endif()

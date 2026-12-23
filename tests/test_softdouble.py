@@ -107,6 +107,18 @@ class Rewrite(unittest.TestCase):
         ir = fn("  ret float %0", name="atof") + "\n" + fn("  %3 = call double @atof(ptr null)", "  ret float %0")
         self.assertNotIn("nw_host_atof", tool.rewrite(ir))
 
+    def test_wasm_rounds_singles_toward_zero_by_call(self):
+        # WebAssembly has one rounding mode, to nearest: what the VU0's MXCSR does on the desktop is a call there.
+        ir = 'target triple = "wasm32-unknown-emscripten"\n' + fn(
+            f"  %3 = tail call float @llvm.experimental.constrained.fmul.f32(float %0, float 2.5, {MD}) #9",
+            f"  %4 = tail call float @llvm.experimental.constrained.fadd.f32(float %3, float %0, {MD}) #9",
+            "  %5 = fneg float %4",
+            "  ret float %5")
+        out = tool.rewrite(ir, fpu=False)
+        self.assertIn("%3 = tail call float @nw_rz_mul(float %0, float 2.5)", out)
+        self.assertIn("%4 = tail call float @nw_rz_add(float %3, float %0)", out)
+        self.assertIn("%5 = fneg float %4", out)
+
     def test_split(self):
         self.assertEqual(tool.split(["-O3", "-MD", "-MT", "a.obj", "-MF", "a.d", "-o", "a.obj", "-c", "a.c"]),
                          ("a.obj", "a.c"))

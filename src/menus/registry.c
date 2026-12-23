@@ -106,6 +106,11 @@ bool nw_row_open(const NwRow *r, const NwMenuView *v, bool counted)
     if (counted && r->run == NW_RUN_FIXED) {
         return false;
     }
+    if (v->f.in_page &&
+        (r->id == NW_ROW_WINDOW || r->id == NW_ROW_RESOLUTION || r->id == NW_ROW_VSYNC ||
+         r->id == NW_ROW_GRAPHICS_CARD || r->id == NW_ROW_DISCORD || r->id == NW_ROW_UPDATES)) {
+        return false;
+    }
     switch (r->id) {
     case NW_ROW_RESOLUTION: return v->s.window != NW_WINDOW_BORDERLESS;
     case NW_ROW_GRAPHICS_CARD: return v->f.can_pick_card;

@@ -94,7 +94,7 @@ static void check_anim2(struct nuanimdata2_s *a, char *file, size_t flags, int n
 {
     CHECK(a && a->time == 4.0f && a->nnodes == 1 && a->ncurves == n && a->nchunks == 1);
     CHECK(a && a->curveflags == (signed char *)file + flags && a->curvesetflags == file + flags + n);
-    CHECK(a && BESIDE(a->curves) && (((uintptr_t)a->curves) & 7) == 0);
+    CHECK(a && BESIDE(a->curves) && (uintptr_t)a->curves % sizeof(void *) == 0);
 }
 
 static void check_cut(struct NUGCUTSCENE_s *def, char *file, const CutFile *f)

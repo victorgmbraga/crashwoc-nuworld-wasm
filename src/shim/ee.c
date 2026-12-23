@@ -195,6 +195,10 @@ unsigned nw_ee_terminated(uint64_t *at, unsigned max)
     return n;
 }
 
+#ifdef __EMSCRIPTEN__
+int nw_fn_params(void *fn);
+#endif
+
 /* Retail's thread functions take no argument (BGLoadSfxFn); the call passes one, as the EE kernel does. */
 __attribute__((no_sanitize("function"))) static int SDLCALL nw_ee_host_run(void *arg)
 {
@@ -205,7 +209,14 @@ __attribute__((no_sanitize("function"))) static int SDLCALL nw_ee_host_run(void 
         SDL_LockMutex(nw_ee.lock);
         nw_ee_wait_baton(self);
         SDL_UnlockMutex(nw_ee.lock);
-        t->entry(t->arg);
+#ifdef __EMSCRIPTEN__
+        if (nw_fn_params((void *)t->entry) == 0) {
+            ((void (*)(void))t->entry)();
+        } else
+#endif
+        {
+            t->entry(t->arg);
+        }
         t->status = NW_EE_DORMANT;
         nw_ee_run_next(false);
     }

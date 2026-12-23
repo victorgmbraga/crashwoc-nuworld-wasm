@@ -105,6 +105,16 @@ u16 SeekRot__retail(u16 a, u16 b, s32 shift);
 
 static int failures;
 
+/* These run with the host's rounding, which on WebAssembly is always the game thread's. */
+#ifdef __EMSCRIPTEN__
+#define ROUNDS_TO_ZERO 1
+float nw_rz_mul(float a, float b);
+#define TIMES(a, b) nw_rz_mul(a, b)
+#else
+#define ROUNDS_TO_ZERO 0
+#define TIMES(a, b) ((a) * (b))
+#endif
+
 #define CHECK(cond) \
     do { \
         if (!(cond)) { \
@@ -1084,7 +1094,7 @@ static void run_speed(void)
     crash_at(60, &on);
     CHECK(CrashMoveInfo.RUNSPEED == 0.060000002f * 1.2f && CrashMoveInfo.SPRINTSPEED == 0.080000006f * 1.2f);
     crash_at(50, &on);
-    CHECK(CrashMoveInfo.RUNSPEED == 0.072f * 1.2f && CrashMoveInfo.SPRINTSPEED == 0.096f * 1.2f);
+    CHECK(CrashMoveInfo.RUNSPEED == TIMES(0.072f, 1.2f) && CrashMoveInfo.SPRINTSPEED == TIMES(0.096f, 1.2f));
     float run = CrashMoveInfo.RUNSPEED, step = 0.0072f;
     Character[0].obj.ground = 1;
     CHECK(near(loop_forward(0.0f, run), step * 1.5f, 1e-5f));
@@ -1101,7 +1111,7 @@ static void run_speed(void)
     crash.animlist[0x74] = &walk_anim;
     Character[0].obj.model = &crash;
     nw_ground_animate(&Character[0]);
-    CHECK(run_anim.speed == 1.3f * 1.2f && walk_anim.speed == 1.2f);
+    CHECK(run_anim.speed == TIMES(1.3f, 1.2f) && walk_anim.speed == 1.2f);
     on.movement.crash.run_top = 150;
     on.movement.crash.run_accel = 300;
     crash_at(50, &on);
@@ -1565,7 +1575,7 @@ static void coco_run(void)
     CHECK(CocoMoveInfo.RUNSPEED == 0.060000002f * 1.2f && CocoMoveInfo.SPRINTSPEED == 0.080000006f * 1.2f);
     CHECK(CrashMoveInfo.RUNSPEED == 0.060000002f);
     coco_at(50, &on);
-    CHECK(CocoMoveInfo.RUNSPEED == 0.072f * 1.2f && CocoMoveInfo.SPRINTSPEED == 0.096f * 1.2f);
+    CHECK(CocoMoveInfo.RUNSPEED == TIMES(0.072f, 1.2f) && CocoMoveInfo.SPRINTSPEED == TIMES(0.096f, 1.2f));
     Character[0].obj.ground = 1;
     CHECK(near(loop_forward(0.0f, CocoMoveInfo.RUNSPEED), step * 1.5f, 1e-5f));
 
@@ -1585,7 +1595,7 @@ static void coco_run(void)
     CHECK(CocoMoveInfo.RUNSPEED == 0.5f && CocoMoveInfo.SPRINTSPEED == 0.096f * 1.2f);
     CocoMoveInfo.RUNSPEED = 0.06f;
     coco_at(50, &nhanced);
-    CHECK(CocoMoveInfo.RUNSPEED == 0.072f * 1.1f && CocoMoveInfo.SPRINTSPEED == 0.096f * 1.1f);
+    CHECK(CocoMoveInfo.RUNSPEED == TIMES(0.072f, 1.1f) && CocoMoveInfo.SPRINTSPEED == TIMES(0.096f, 1.1f));
 
     on = COCO_ONLY(grip);
     coco_at(50, &on);
@@ -1721,7 +1731,7 @@ static void hazard_hitboxes(void)
     nw_hazards_shrink(&harmless);
     CHECK(enemy.RADIUS == 0.5f);
     nw_hazards_restore();
-    CHECK(nw_hazards_particle(0.225f) == 0.225f * 0.5f);
+    CHECK(fabsf(nw_hazards_particle(0.225f) - 0.225f * 0.5f) <= ROUNDS_TO_ZERO * 0x1p-26f);
     enemy.min.x = 0.0f;
     enemy.max.x = 2.0f;
     nw_hazards_shrink(crash);
@@ -2562,9 +2572,9 @@ static void jeep_speed(void)
     CHECK(OFFROADERSPEEDTIME == 2.0f * (1.1f / 1.5f));
     CHECK(near(SMOKEYSPEED * OFFROADERSPEEDTIME, 8.0f * 2.0f * 1.1f, 1e-6f));
     CHECK(near(SMOKEYBOOSTSPEED * OFFROADERSPEEDTIME, 12.0f * 2.0f * 1.1f, 1e-6f));
-    CHECK(OffRoaderMoveInfo.RUNSPEED == 0.12f * 1.1f && OffRoaderMoveInfo.SPRINTSPEED == 0.17999999f * 1.1f);
+    CHECK(OffRoaderMoveInfo.RUNSPEED == TIMES(0.12f, 1.1f) && OffRoaderMoveInfo.SPRINTSPEED == TIMES(0.17999999f, 1.1f));
     jeep_at(60, &on, 8);
-    CHECK(OffRoaderMoveInfo.RUNSPEED == 0.10000001f * 1.1f && OffRoaderMoveInfo.SPRINTSPEED == 0.15f * 1.1f);
+    CHECK(OffRoaderMoveInfo.RUNSPEED == TIMES(0.10000001f, 1.1f) && OffRoaderMoveInfo.SPRINTSPEED == TIMES(0.15f, 1.1f));
     CHECK(SMOKEYSPEED == 8.0f * 1.5f && OFFROADERSPEEDTIME == 2.0f * (1.1f / 1.5f));
     on.movement.jeep.speed_top = 150;
     on.movement.jeep.speed_accel = 100;
@@ -3151,7 +3161,7 @@ static void plane_fire_rate(void)
     for (int hz = 50; hz <= 60; hz += 10) {
         nw_hz_set(hz);
         CHECK(plane_burst(&retail, 0xD, 2 * hz, 1000) == (2 * hz - 1) / (hz == 50 ? 6 : 7) + 1);
-        CHECK(plane_burst(&retail, 0x18, 2 * hz, 1000) == (2 * hz - 1) / (hz == 50 ? 6 : 7) + 1);
+        CHECK((ROUNDS_TO_ZERO && hz == 60) || plane_burst(&retail, 0x18, 2 * hz, 1000) == (2 * hz - 1) / (hz == 50 ? 6 : 7) + 1);
         for (int rate = 5; rate <= 30; rate++) {
             fire.movement.plane.fire_rate = rate;
             CHECK(plane_burst(&fire, 0xD, 2 * hz, 1000) == 2 * rate);

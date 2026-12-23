@@ -28,6 +28,7 @@ static bool nw_video_near(NwResolution a, NwResolution b)
     return SDL_abs(a.w - b.w) <= 2 && SDL_abs(a.h - b.h) <= 2;
 }
 
+#ifndef __EMSCRIPTEN__
 static float nw_video_shape(const NwSettings *s)
 {
     NwResolution r = s->window == NW_WINDOW_WINDOWED && s->resolution.w > 0
@@ -35,16 +36,12 @@ static float nw_video_shape(const NwSettings *s)
                          : nw_display_fullscreen(nw_video.platform->window, s->window, s->resolution);
     return r.w > 0 && r.h > 0 ? (float)r.w / (float)r.h : 16.0f / 9.0f;
 }
+#endif
 
 static float nw_video_picture(const NwSettings *s, float shape)
 {
     float aspect = s->aspect > 0.0f ? s->aspect : shape;
     return aspect < NW_WIDE_MIN ? NW_WIDE_MIN : aspect > NW_WIDE_MAX ? NW_WIDE_MAX : aspect;
-}
-
-static float nw_video_aspect(const NwSettings *s)
-{
-    return nw_video_picture(s, nw_video_shape(s));
 }
 
 static void nw_video_wide(const NwSettings *s, float shape)
@@ -55,6 +52,12 @@ static void nw_video_wide(const NwSettings *s, float shape)
         nw_video.hud = s->hud;
         nw_wide_request(aspect, s->hud);
     }
+}
+
+#ifndef __EMSCRIPTEN__
+static float nw_video_aspect(const NwSettings *s)
+{
+    return nw_video_picture(s, nw_video_shape(s));
 }
 
 static void nw_video_autosize(float aspect)
@@ -72,6 +75,8 @@ static void nw_video_autosize(float aspect)
     d = d > 0.0f ? d : 1.0f;
     nw_video.asked = (NwResolution){ (int)SDL_lroundf((float)w * d), (int)SDL_lroundf((float)h * d) };
 }
+
+#endif
 
 static void nw_video_set(const NwSettings *s)
 {
@@ -175,13 +180,29 @@ float nw_video_start(NwPlatform *p, NwSettings *s)
     nw_video.fullscreen = s->window == NW_WINDOW_WINDOWED ? NW_WINDOW_BORDERLESS : s->window;
     nw_video_gpus(s->gpu);
     nw_debug_panel("Settings", "Video", nw_video_panel, s, false);
+#ifdef __EMSCRIPTEN__ /* the page sizes the picture and has its own fullscreen button */
+    (void)nw_video_toggle;
+    s->window = NW_WINDOW_WINDOWED;
+    s->resolution = (NwResolution){ 0, 0 };
+    s->vsync = NW_VSYNC_ON;
+    nw_video.facts.in_page = true;
+#else
     nw_debug_action("Settings", "Fullscreen", SDL_SCANCODE_F11, nw_video_toggle, s);
+#endif
+#ifdef __EMSCRIPTEN__
+    int w, h;
+    nw_display_size(p->window, &w, &h);
+    float aspect = nw_video_picture(s, h > 0 ? (float)w / (float)h : 16.0f / 9.0f);
+#else
     float aspect = nw_video_aspect(s);
+#endif
     nw_video.aspect = aspect;
     nw_video.hud = s->hud;
+#ifndef __EMSCRIPTEN__
     if (s->resolution.w <= 0) {
         nw_video_autosize(aspect);
     }
+#endif
     if (s->window != NW_WINDOW_WINDOWED || s->resolution.w > 0) {
         nw_video_set(s);
     }
@@ -202,6 +223,9 @@ void nw_video_event(const SDL_Event *e)
     nw_display_compose(nw_video.platform->window); /* SDL puts a restored fullscreen window back at monitor size */
     nw_display_size(nw_video.platform->window, &w, &h);
     nw_video_wide(s, h > 0 ? (float)w / (float)h : nw_video.aspect);
+#ifdef __EMSCRIPTEN__
+    return;
+#endif
     if (s->window != NW_WINDOW_WINDOWED || (SDL_GetWindowFlags(nw_video.platform->window) &
                                             (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
         return;
@@ -235,6 +259,7 @@ void nw_video_apply(const NwSettings *s, const NwSettings *was)
     if (s->aspect != was->aspect || s->hud != was->hud) {
         nw_video_wide(s, h > 0 ? (float)w / (float)h : nw_video.aspect);
     }
+#ifndef __EMSCRIPTEN__
     if (s->window == was->window && s->resolution.w == was->resolution.w && s->resolution.h == was->resolution.h) {
         return;
     }
@@ -247,4 +272,5 @@ void nw_video_apply(const NwSettings *s, const NwSettings *was)
     } else if (!windowed || !nw_video_near(s->resolution, (NwResolution){ w, h })) { /* not the drag that set it */
         nw_video_set(s);
     }
+#endif
 }

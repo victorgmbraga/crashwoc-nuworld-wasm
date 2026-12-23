@@ -63,6 +63,7 @@ typedef struct NwMenuFacts {
     int cards;
     char card[NW_GPU_CARDS][NW_GPU_NAME];
     bool can_pick_card;
+    bool in_page; /* a browser sizes, paces and updates the game */
     char card_used[NW_GPU_NAME];
     bool play;
     NwMovement custom;

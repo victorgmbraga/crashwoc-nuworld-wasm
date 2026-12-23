@@ -1,6 +1,8 @@
-"""libclang views of the decomp: `ps2` (mipsel, no NW_HOST) or `host` (x86_64, NW_HOST, stand-in libc headers)."""
+"""libclang views of the decomp: `ps2` (mipsel, no NW_HOST) or `host` (x86_64 or $NW_HOST_TARGET, NW_HOST, stand-in libc
+headers)."""
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -28,9 +30,11 @@ SYSROOT = {
 }
 COMMON_FLAGS = ["-x", "c", "-std=gnu11", "-fgnu89-inline", "-fsigned-char", "-nostdinc",
                 "-ferror-limit=0", "-w"]
+HOST_TARGET = os.environ.get("NW_HOST_TARGET", "x86_64-linux-gnu")
+HOST_POINTER = 4 if HOST_TARGET.startswith("wasm32") else 8
 VIEWS = {
     "ps2": ["--target=mipsel-linux-gnu"],
-    "host": ["--target=x86_64-linux-gnu", "-DNW_HOST"],
+    "host": ["--target=" + HOST_TARGET, "-DNW_HOST"],
 }
 
 

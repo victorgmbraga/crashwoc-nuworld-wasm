@@ -31,6 +31,13 @@ static char *nw_extract_path(const char *root, const char *name)
     return SDL_asprintf(&path, "%s%s%s", root, sep ? "" : "/", name) < 0 ? NULL : path;
 }
 
+static bool nw_extract_direct;
+
+void nw_extract_in_place(bool on)
+{
+    nw_extract_direct = on;
+}
+
 static bool nw_extract_progress(NwCopy *c, size_t n)
 {
     c->done += n;
@@ -131,7 +138,7 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
         }
     }
 
-    char *partial = nw_extract_path(root, NW_DISC_DIR ".partial");
+    char *partial = nw_extract_path(root, nw_extract_direct ? NW_DISC_DIR : NW_DISC_DIR ".partial");
     char *final = nw_extract_path(root, NW_DISC_DIR);
     char *old = nw_extract_path(root, NW_DISC_DIR ".old");
     char *dir = partial ? nw_paths_dir(partial, NULL, false) : NULL;
@@ -144,7 +151,7 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
             ok = nw_extract_file(disc, nw_iso_find(iso, e->path), e, dir, &c);
         }
     }
-    ok = ok && nw_extract_stamp(dir, m, files) && nw_extract_swap(partial, final, old);
+    ok = ok && nw_extract_stamp(dir, m, files) && (nw_extract_direct || nw_extract_swap(partial, final, old));
     if (!ok && partial) {
         char why[512];
         SDL_strlcpy(why, SDL_GetError(), sizeof(why));

@@ -124,6 +124,9 @@ typedef struct NwVuGem {
     int viewport[4];
 } NwVuGem;
 void nw_vu_gem(NwVuProgram program, const NwVuGem *g);
+/* tex on a texture unit, 0 for none; after binding one past it, nw_vu_unbound. */
+void nw_vu_bind(uint32_t unit, unsigned int tex);
+void nw_vu_unbound(void);
 /* Returns the passes its alpha test draws the triangles in. */
 uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial *m, NwMtlPass pass[2]);
 /* Whether the target keeps the alpha the passes write (a PSMCT24 frame does not). */

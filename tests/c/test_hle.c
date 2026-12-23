@@ -7,6 +7,7 @@
 #include <SDL3/SDL_stdinc.h>
 
 #include "hle/eefloat.h"
+#include "hle/vu0.h"
 #include "nu3d/nuanim.h"
 #include "nu3d/nustream.h"
 #include "numath/numtx.h"
@@ -327,6 +328,58 @@ static void test_fpu(void)
 }
 
 /* Floats toward zero, doubles to nearest, as on the EE. */
+static float from_bits(uint32_t bits)
+{
+    volatile uint32_t kept = bits; /* or the compiler folds the sums, to nearest */
+    float f;
+    bits = kept;
+    memcpy(&f, &bits, sizeof f);
+    return f;
+}
+
+/* The VU0's singles: toward zero, no denormals. Expected values from x86 with MXCSR set so. */
+static void test_vu0_rounding(void)
+{
+    static const uint32_t sums[][3] = {
+        { 0x3F800000, 0x33000000, 0x3F800000 }, { 0x3F800000, 0xA0000000, 0x3F7FFFFF }, { 0xBF800000, 0x20000000, 0xBF7FFFFF },
+        { 0x3F800000, 0x80000001, 0x3F800000 }, { 0x7F7FFFFF, 0x7F7FFFFF, 0x7F7FFFFF }, { 0x7E52308E, 0xFF7FFFFF, 0xFF4B73DB },
+        { 0xFF800000, 0x57D947D2, 0xFF800000 }, { 0x00800000, 0x80800001, 0x80000000 }, { 0x3F800000, 0xBF800000, 0x00000000 },
+    };
+    static const uint32_t products[][3] = {
+        { 0x3F7FFFFF, 0x3F7FFFFF, 0x3F7FFFFE }, { 0x00800000, 0x3F7FFFFF, 0x00000000 }, { 0x80000001, 0x4B800000, 0x80000000 },
+        { 0x7F000000, 0xC0000000, 0xFF7FFFFF }, { 0x7F800000, 0xBF800000, 0xFF800000 }, { 0x3DCCCCCD, 0x3DCCCCCD, 0x3C23D70A },
+    };
+    struct numtx_s m = { 0 };
+    float (*r)[4] = (float (*)[4])&m, d[4];
+    for (size_t i = 0; i < sizeof sums / sizeof *sums; i++) {
+        r[0][i & 3] = from_bits(sums[i][0]), r[1][i & 3] = from_bits(sums[i][1]);
+        nw_vu0_xform(d, &m, 1.0f, 1.0f, 0.0f, 0.0f);
+        CHECK(d[i & 3] == from_bits(sums[i][2]));
+        r[0][i & 3] = r[1][i & 3] = 0.0f;
+    }
+    for (size_t i = 0; i < sizeof products / sizeof *products; i++) {
+        r[0][i & 3] = from_bits(products[i][0]);
+        nw_vu0_xform(d, &m, from_bits(products[i][1]), 0.0f, 0.0f, 0.0f);
+        CHECK(d[i & 3] == from_bits(products[i][2]));
+        r[0][i & 3] = 0.0f;
+    }
+
+    uint32_t seed = 1;
+    for (int n = 0; n < 200000; n++) {
+        float k[4];
+        for (int i = 0; i < 20; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            float f = from_bits(seed % 97 == 0 ? seed : (seed & 0x87FFFFFFu) | 0x3C000000u);
+            *(i < 16 ? &r[i / 4][i % 4] : &k[i - 16]) = f == f ? f : 0.0f;
+        }
+        nw_vu0_xform(d, &m, k[0], k[1], k[2], k[3]);
+        for (int i = 0; i < 4; i++) {
+            float want = r[0][i] * k[0] + r[1][i] * k[1] + r[2][i] * k[2] + r[3][i] * k[3];
+            CHECK(memcmp(&d[i], &want, sizeof want) == 0 || want != want);
+        }
+    }
+}
+
 static void test_ee_rounding(void)
 {
     volatile float step = 0.02f;
@@ -346,7 +399,11 @@ static void test_ee_rounding(void)
         CHECK(NuAtan2(y, x) == nw_sd_to_f32(d));
         nearest += (float)d != nw_sd_to_f32(d);
     }
+#ifndef __EMSCRIPTEN__ /* the cast rounds to nearest there */
     CHECK(nearest > 0);
+#else
+    (void)nearest;
+#endif
 }
 
 /* The CRC of retail's table, read from a PCSX2 state. */
@@ -370,6 +427,7 @@ int main(void)
     nw_game_host_enter();
     NuTrigInit();
     test_ee_rounding();
+    test_vu0_rounding();
     test_mtx();
     test_vec();
     test_tri_z();

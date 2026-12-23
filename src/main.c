@@ -64,6 +64,10 @@
 #include "vfs/vfs.h"
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include "web/web.h"
+#endif
+
 static const char *nw_log_arg, *nw_log_file_arg;
 static bool nw_gl_debug_arg;
 
@@ -76,7 +80,11 @@ static bool nw_print_progress(void *user, uint64_t done, uint64_t total)
         printf("\r  %3d%%  %llu / %llu MB", now, (unsigned long long)(done >> 20), (unsigned long long)(total >> 20));
         fflush(stdout);
     }
+#ifdef __EMSCRIPTEN__
+    return nw_web_progress(done, total);
+#else
     return true;
+#endif
 }
 
 /* --data-dir, else <exe dir>/user/ in portable mode, else the pref path. */
@@ -730,6 +738,9 @@ static bool nw_game_parked(void)
 static int nw_boot_exit(int code, bool parked)
 {
     nw_log_close(code);
+#ifdef __EMSCRIPTEN__
+    nw_web_exit(code);
+#endif
     if (!parked) {
         fflush(stdout);
         fflush(stderr);
@@ -1160,229 +1171,104 @@ static void nw_boot_fatal(SDL_Window *window, const char *data_dir)
                  nw_game_error(), root ? root : "", NW_PATHS_LOG);
     SDL_free(root);
     SDL_SetWindowFullscreen(window, false);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, NW_APP_NAME, msg, window);
+    nw_platform_alert(msg, window);
 }
 
-/* -1 takes settings.toml's; window: the setup's to take over (it keeps the keyboard focus), NULL to open one. */
-static int nw_boot(const char *data_dir, int hardware_speed, float aspect, NwPlatform *window)
-{
-    char *root = nw_data_root(data_dir);
-    if (root && !nw_log_file_arg && !nw_log_open(root)) {
-        nw_log_error(NW_LOG_APP, "%s%s: %s", root, NW_PATHS_LOG, SDL_GetError());
-    }
-    SDL_free(root);
-    SDL_Time started = 0;
-    SDL_GetCurrentTime(&started);
-    /* Not for routes and recordings, which test runs use. */
-    bool presence = !nw_pad_script && !nw_run_level;
-    NwSettings settings;
-    nw_settings_defaults(&settings);
-    nw_boot_settings(data_dir, &settings, false);
-    if (hardware_speed >= 0) {
-        settings.hardware_speed = hardware_speed;
-    }
-    if (aspect >= 0.0f) {
-        settings.aspect = aspect;
-    }
-    if (!nw_log_arg && SDL_strcmp(settings.log, "info") != 0) {
-        if (nw_log_configure(settings.log)) {
-            nw_log_info(NW_LOG_APP, "log: %s", settings.log);
-        } else {
-            nw_log_warn(NW_LOG_APP, "settings: [log] level \"%s\" is not one; info", settings.log);
-        }
-    }
-    if (!settings.minidump) {
-        nw_crash_dumps(NULL);
-    }
-    nw_crash_arm();
-    nw_update_cleanup(SDL_GetBasePath());
-    nw_platform_gl_debug(settings.gl_debug || nw_gl_debug_arg);
-    if (SDL_strcmp(settings.gpu, "auto") != 0) {
-        nw_gpu_prefer(settings.gpu);
-    }
-    char aspect_name[32];
-    nw_log_info(NW_LOG_APP,
-                "settings: hardware speed %s, aspect %s, interpolation %s, movement %s, "
-                "air indicator %s, boss health %s, camera stability %d%%",
-                settings.hardware_speed ? "on" : "off",
-                nw_settings_aspect_name(settings.aspect, aspect_name, sizeof(aspect_name)),
-                settings.interpolation ? "on" : "off", nw_movement_profiles[nw_movement_profile(&settings.movement)],
-                settings.air_indicator ? "on" : "off", settings.boss_health ? "on" : "off", settings.camera_stability);
-    int code = nw_boot_prepare(data_dir, NW_CLOCK_REALTIME, settings.hardware_speed);
-    if (code) {
-        if (window) {
-            nw_platform_shutdown(window);
-        }
-        return code;
-    }
+/* The running game, which nw_boot starts and each frame continues. */
+typedef struct NwBoot {
+    const char *data_dir;
     NwPlatform platform;
-    if (window ? !nw_window_ready(window, data_dir) : !nw_window_open(&platform, data_dir)) {
-        return 1;
+    NwSettings settings, applied;
+    NwPacer pacer;
+    SDL_Time started;
+    uint64_t changed, presented;
+    int fog_kept;
+    bool presence, unsaved, running;
+} NwBoot;
+
+/* False when the game is to end. */
+static bool nw_boot_frame(NwBoot *b)
+{
+#ifdef __EMSCRIPTEN__
+    if (!nw_pacer_due(&b->pacer, nw_video_fps(&b->settings))) {
+        return true;
     }
-    if (window) {
-        platform = *window;
+    int volume;
+    if (nw_web_volume(b->settings.master_volume, &volume)) {
+        b->settings.master_volume = volume;
     }
-    if (nw_run_retail()) {
-        nw_log_info(NW_LOG_APP, "%s plays the retail game: no [game] switches",
-                    nw_pad_script ? "--pad-script" : "--revision 1.03");
-        nw_holiday_forced_on();
-    } else {
-        NwProfile profile = nw_settings_profile(&settings);
-        nw_profile_apply(&profile);
-    }
-    nw_rowpanel_start(&settings, presence, !nw_run_retail());
-    nw_wide_set(nw_video_start(&platform, &settings), settings.hud);
-    nw_menulink_start(&settings, presence);
-    nw_debug_panel("Settings", "Audio", nw_boot_audio, NULL, false);
-    nw_control_panel_start(&settings);
-    nw_rowpanel_menu("Settings/System");
-    nw_debug_panel("Gameplay", "Camera", nw_boot_camera, NULL, false);
-    if (!nw_run_retail()) {
-        nw_cheat_panel_start();
-    }
-    nw_rowpanel_menu("Gameplay");
-    nw_rowpanel_menu("Extras");
-    nw_rowpanel_menu("Time Trials");
-    nw_debug_section("N. Hanced Movement", "Characters");
-    nw_debug_panel_key("N. Hanced Movement", "Crash", SDL_SCANCODE_F2, nw_boot_movement, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Coco", SDL_SCANCODE_F10, nw_boot_coco, &settings);
-    nw_debug_section("N. Hanced Movement", "Vehicles");
-    nw_debug_panel_key("N. Hanced Movement", "Mech", SDL_SCANCODE_F3, nw_boot_mech, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Submarine", SDL_SCANCODE_F4, nw_boot_submarine, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Jeep", SDL_SCANCODE_F5, nw_boot_jeep, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Atlasphere", SDL_SCANCODE_F6, nw_boot_atlas, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Firefly", SDL_SCANCODE_F9, nw_boot_firefly, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Plane", SDL_SCANCODE_F8, nw_boot_plane, &settings);
-    nw_debug_panel_key("N. Hanced Movement", "Space Fighter", SDL_SCANCODE_F7, nw_boot_spacefighter, &settings);
-    nw_debug_panel("N. Hanced Movement", "Jetpack", nw_boot_jetpack, &settings, false);
-    nw_debug_section("N. Hanced Movement", "Time trials and profiles");
-    nw_debug_panel("N. Hanced Movement", "Time Trial", nw_boot_time_trial, &settings, false);
-    {
-        char *root = nw_data_root(data_dir);
-        nw_profiles_start(platform.window, root, &settings.movement);
-        SDL_free(root);
-    }
-    nw_debug_panel("Play", "Load Level", nw_boot_levels, NULL, false);
-    nw_debug_panel("Play", "Play Cutscene", nw_boot_cutscenes, NULL, false);
-    if (!nw_run_retail()) {
-        nw_debug_action("Play", "Start Minigame", SDL_SCANCODE_UNKNOWN, nw_boot_minigame, NULL);
-    }
-    {
-        char *root = nw_data_root(data_dir);
-        char *saves = root ? nw_paths_dir(root, NW_PATHS_SAVES, false) : NULL;
-        nw_saveimport_start(platform.window, saves);
-        nw_saveexport_start(platform.window, saves, nw_shim_file_vfs());
-        SDL_free(saves);
-        SDL_free(root);
-    }
-    nw_rowpanel_menu("Debug");
-    nw_backend_debug_menu();
-    {
-        char *root = nw_data_root(data_dir);
-        nw_help_start(platform.window, root);
-        SDL_free(root);
-    }
-    NwSettings applied = settings;
-    bool unsaved = false;
-    uint64_t changed = 0;
-    nw_audio_set_buses(settings.master_volume, settings.voice_volume);
-    nw_input_set_controls(&settings.controls);
-    if (!nw_audio_open()) {
-        nw_log_warn(NW_LOG_AUDIO, "no sound: %s", SDL_GetError());
-    }
-    nw_stub_set_continue(true);
-    if (!nw_game_start(nw_game_main, 1, nw_game_argv)) {
-        nw_log_error(NW_LOG_GAME, "no game thread: %s", SDL_GetError());
-        nw_audio_close();
-        nw_window_close(&platform);
-        return 1;
-    }
-    if (presence && !nw_discord_start(&(NwDiscordConfig){ .app_id = NW_DISCORD_APP_ID })) {
-        nw_log_warn(NW_LOG_NET, "discord: %s", SDL_GetError());
-    }
-    nw_discord_enable(settings.discord);
-    nw_update_enable(presence && settings.updates, nw_build_version);
-    if (presence && !nw_run_retail()) {
-        char *root = nw_data_root(data_dir);
-        if (root) {
-            nw_preview_sync_start(root);
+#else
+    nw_pacer_wait(&b->pacer, nw_video_fps(&b->settings));
+#endif
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (!nw_debug_event(&event) && event.type == SDL_EVENT_QUIT) {
+            b->running = false;
         }
-        SDL_free(root);
+        nw_input_event(&event);
+        nw_video_event(&event);
+        nw_profiles_event(&event);
     }
-    char title[96];
-    SDL_snprintf(title, sizeof(title), NW_APP_NAME " v%s", nw_build_name);
-    SDL_SetWindowTitle(platform.window, title);
-    uint64_t presented = 0;
-    NwPacer pacer = { 0 };
-    int fog_kept = -1;
-    bool running = true;
-    while (running) {
-        nw_pacer_wait(&pacer, nw_video_fps(&settings));
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            if (!nw_debug_event(&event) && event.type == SDL_EVENT_QUIT) {
-                running = false;
-            }
-            nw_input_event(&event);
-            nw_video_event(&event);
-            nw_profiles_event(&event);
-        }
-        nw_input_poll(!nw_debug_wants_keyboard());
-        if (nw_game_state() == NW_GAME_FATAL) {
-            nw_discord_stop();
-            nw_boot_fatal(platform.window, data_dir);
-            running = false;
-        }
-        NwPresenceSnap snap;
-        nw_presence_poll(&snap);
-        if (snap.valid) {
-            nw_settings_level_fog(&settings, snap.cutmovie == 0 ? -1 : snap.level, &fog_kept);
-        }
-        nw_menulink_frame(SDL_GetTicks());
-        if (!nw_settings_equal(&settings, &applied)) {
-            if (settings.discord != applied.discord) {
-                nw_discord_enable(settings.discord);
-            }
-            if (settings.updates != applied.updates) {
-                nw_update_enable(presence && settings.updates, nw_build_version);
-            }
-            if (settings.hardware_speed != applied.hardware_speed) {
-                nw_nusound_set_hardware_speed(settings.hardware_speed);
-            }
-            nw_audio_set_buses(settings.master_volume, settings.voice_volume);
-            nw_input_set_controls(&settings.controls);
-            nw_video_apply(&settings, &applied);
-            unsaved = true;
-            changed = SDL_GetTicks();
-        }
-        if (!nw_run_retail() && !nw_settings_profile_equal(&settings, &applied)) {
-            NwProfile profile = nw_settings_profile(&settings);
-            nw_profile_request(&profile);
-        }
-        applied = settings;
-        if (unsaved && SDL_GetTicks() - changed >= NW_SETTINGS_SAVE_MS) {
-            nw_boot_store(data_dir, &settings, fog_kept);
-            unsaved = false;
-        }
-        if (presence && SDL_GetTicks() - presented >= 1000) {
-            NwActivity activity;
-            nw_presence_activity(&snap, nw_build_name, started / SDL_NS_PER_MS, &activity);
-            nw_discord_set(&activity);
-            presented = SDL_GetTicks();
-        }
-        if (nw_update_poll(platform.window)) {
-            running = false;
-        }
-        int width, height;
-        nw_display_size(platform.window, &width, &height);
-        nw_backend_frame(width, height, settings.interpolation ? nw_game_edge_time() : -1.0);
-        nw_debug_frame();
-        SDL_GL_SwapWindow(platform.window);
+    nw_input_poll(!nw_debug_wants_keyboard());
+    if (nw_game_state() == NW_GAME_FATAL) {
+        nw_discord_stop();
+        nw_boot_fatal(b->platform.window, b->data_dir);
+        b->running = false;
     }
+    NwPresenceSnap snap;
+    nw_presence_poll(&snap);
+    if (snap.valid) {
+        nw_settings_level_fog(&b->settings, snap.cutmovie == 0 ? -1 : snap.level, &b->fog_kept);
+    }
+    nw_menulink_frame(SDL_GetTicks());
+    if (!nw_settings_equal(&b->settings, &b->applied)) {
+        if (b->settings.discord != b->applied.discord) {
+            nw_discord_enable(b->settings.discord);
+        }
+        if (b->settings.updates != b->applied.updates) {
+            nw_update_enable(b->presence && b->settings.updates, nw_build_version);
+        }
+        if (b->settings.hardware_speed != b->applied.hardware_speed) {
+            nw_nusound_set_hardware_speed(b->settings.hardware_speed);
+        }
+        nw_audio_set_buses(b->settings.master_volume, b->settings.voice_volume);
+        nw_input_set_controls(&b->settings.controls);
+        nw_video_apply(&b->settings, &b->applied);
+        b->unsaved = true;
+        b->changed = SDL_GetTicks();
+    }
+    if (!nw_run_retail() && !nw_settings_profile_equal(&b->settings, &b->applied)) {
+        NwProfile profile = nw_settings_profile(&b->settings);
+        nw_profile_request(&profile);
+    }
+    b->applied = b->settings;
+    if (b->unsaved && SDL_GetTicks() - b->changed >= NW_SETTINGS_SAVE_MS) {
+        nw_boot_store(b->data_dir, &b->settings, b->fog_kept);
+        b->unsaved = false;
+    }
+    if (b->presence && SDL_GetTicks() - b->presented >= 1000) {
+        NwActivity activity;
+        nw_presence_activity(&snap, nw_build_name, b->started / SDL_NS_PER_MS, &activity);
+        nw_discord_set(&activity);
+        b->presented = SDL_GetTicks();
+    }
+    if (nw_update_poll(b->platform.window)) {
+        b->running = false;
+    }
+    int width, height;
+    nw_display_size(b->platform.window, &width, &height);
+    nw_backend_frame(width, height, b->settings.interpolation ? nw_game_edge_time() : -1.0);
+    nw_debug_frame();
+    SDL_GL_SwapWindow(b->platform.window);
+    return b->running;
+}
+
+static int nw_boot_finish(NwBoot *b)
+{
     nw_discord_stop();
     nw_menulink_finish();
-    if (unsaved || !nw_settings_equal(&settings, &applied)) {
-        nw_boot_store(data_dir, &settings, fog_kept);
+    if (b->unsaved || !nw_settings_equal(&b->settings, &b->applied)) {
+        nw_boot_store(b->data_dir, &b->settings, b->fog_kept);
     }
     bool parked = nw_game_parked();
     NwGameState state = nw_game_state();
@@ -1397,8 +1283,189 @@ static int nw_boot(const char *data_dir, int hardware_speed, float aspect, NwPla
     nw_saveexport_stop();
     nw_profiles_stop();
     nw_help_stop();
-    nw_window_close(&platform);
+    nw_window_close(&b->platform);
     return nw_boot_exit(state == NW_GAME_FATAL ? 1 : 0, parked);
+}
+
+#ifdef __EMSCRIPTEN__
+static bool nw_boot_web_frame(void *user)
+{
+    return nw_boot_frame(user);
+}
+
+static bool nw_boot_web_restore(void *user)
+{
+    (void)user;
+    nw_debug_restore();
+    return nw_backend_restore();
+}
+
+static int nw_boot_web_finish(void *user)
+{
+    return nw_boot_finish(user);
+}
+#endif
+
+/* -1 takes settings.toml's; window: the setup's to take over (it keeps the keyboard focus), NULL to open one. */
+static int nw_boot(const char *data_dir, int hardware_speed, float aspect, NwPlatform *window)
+{
+    char *root = nw_data_root(data_dir);
+    if (root && !nw_log_file_arg && !nw_log_open(root)) {
+        nw_log_error(NW_LOG_APP, "%s%s: %s", root, NW_PATHS_LOG, SDL_GetError());
+    }
+    SDL_free(root);
+    static NwBoot boot; /* outlives this call in a browser */
+    NwBoot *b = &boot;
+    b->data_dir = data_dir;
+    b->fog_kept = -1;
+    b->running = true;
+    SDL_GetCurrentTime(&b->started);
+    /* Not for routes and recordings, which test runs use. */
+    b->presence = !nw_pad_script && !nw_run_level;
+    nw_settings_defaults(&b->settings);
+    nw_boot_settings(data_dir, &b->settings, false);
+    if (hardware_speed >= 0) {
+        b->settings.hardware_speed = hardware_speed;
+    }
+    if (aspect >= 0.0f) {
+        b->settings.aspect = aspect;
+    }
+    if (!nw_log_arg && SDL_strcmp(b->settings.log, "info") != 0) {
+        if (nw_log_configure(b->settings.log)) {
+            nw_log_info(NW_LOG_APP, "log: %s", b->settings.log);
+        } else {
+            nw_log_warn(NW_LOG_APP, "settings: [log] level \"%s\" is not one; info", b->settings.log);
+        }
+    }
+    if (!b->settings.minidump) {
+        nw_crash_dumps(NULL);
+    }
+    nw_crash_arm();
+    nw_update_cleanup(SDL_GetBasePath());
+    nw_platform_gl_debug(b->settings.gl_debug || nw_gl_debug_arg);
+    if (SDL_strcmp(b->settings.gpu, "auto") != 0) {
+        nw_gpu_prefer(b->settings.gpu);
+    }
+    char aspect_name[32];
+    nw_log_info(NW_LOG_APP,
+                "settings: hardware speed %s, aspect %s, interpolation %s, movement %s, "
+                "air indicator %s, boss health %s, camera stability %d%%",
+                b->settings.hardware_speed ? "on" : "off",
+                nw_settings_aspect_name(b->settings.aspect, aspect_name, sizeof(aspect_name)),
+                b->settings.interpolation ? "on" : "off", nw_movement_profiles[nw_movement_profile(&b->settings.movement)],
+                b->settings.air_indicator ? "on" : "off", b->settings.boss_health ? "on" : "off", b->settings.camera_stability);
+    int code = nw_boot_prepare(data_dir, NW_CLOCK_REALTIME, b->settings.hardware_speed);
+    if (code) {
+        if (window) {
+            nw_platform_shutdown(window);
+        }
+        return code;
+    }
+    if (window ? !nw_window_ready(window, data_dir) : !nw_window_open(&b->platform, data_dir)) {
+        return 1;
+    }
+    if (window) {
+        b->platform = *window;
+    }
+    if (nw_run_retail()) {
+        nw_log_info(NW_LOG_APP, "%s plays the retail game: no [game] switches",
+                    nw_pad_script ? "--pad-script" : "--revision 1.03");
+        nw_holiday_forced_on();
+    } else {
+        NwProfile profile = nw_settings_profile(&b->settings);
+        nw_profile_apply(&profile);
+    }
+    nw_rowpanel_start(&b->settings, b->presence, !nw_run_retail());
+    nw_wide_set(nw_video_start(&b->platform, &b->settings), b->settings.hud);
+    nw_menulink_start(&b->settings, b->presence);
+    nw_debug_panel("Settings", "Audio", nw_boot_audio, NULL, false);
+    nw_control_panel_start(&b->settings);
+    nw_rowpanel_menu("Settings/System");
+    nw_debug_panel("Gameplay", "Camera", nw_boot_camera, NULL, false);
+    if (!nw_run_retail()) {
+        nw_cheat_panel_start();
+    }
+    nw_rowpanel_menu("Gameplay");
+    nw_rowpanel_menu("Extras");
+    nw_rowpanel_menu("Time Trials");
+    nw_debug_section("N. Hanced Movement", "Characters");
+    nw_debug_panel_key("N. Hanced Movement", "Crash", SDL_SCANCODE_F2, nw_boot_movement, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Coco", SDL_SCANCODE_F10, nw_boot_coco, &b->settings);
+    nw_debug_section("N. Hanced Movement", "Vehicles");
+    nw_debug_panel_key("N. Hanced Movement", "Mech", SDL_SCANCODE_F3, nw_boot_mech, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Submarine", SDL_SCANCODE_F4, nw_boot_submarine, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Jeep", SDL_SCANCODE_F5, nw_boot_jeep, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Atlasphere", SDL_SCANCODE_F6, nw_boot_atlas, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Firefly", SDL_SCANCODE_F9, nw_boot_firefly, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Plane", SDL_SCANCODE_F8, nw_boot_plane, &b->settings);
+    nw_debug_panel_key("N. Hanced Movement", "Space Fighter", SDL_SCANCODE_F7, nw_boot_spacefighter, &b->settings);
+    nw_debug_panel("N. Hanced Movement", "Jetpack", nw_boot_jetpack, &b->settings, false);
+    nw_debug_section("N. Hanced Movement", "Time trials and profiles");
+    nw_debug_panel("N. Hanced Movement", "Time Trial", nw_boot_time_trial, &b->settings, false);
+    {
+        char *root = nw_data_root(data_dir);
+        nw_profiles_start(b->platform.window, root, &b->settings.movement);
+        SDL_free(root);
+    }
+    nw_debug_panel("Play", "Load Level", nw_boot_levels, NULL, false);
+    nw_debug_panel("Play", "Play Cutscene", nw_boot_cutscenes, NULL, false);
+    if (!nw_run_retail()) {
+        nw_debug_action("Play", "Start Minigame", SDL_SCANCODE_UNKNOWN, nw_boot_minigame, NULL);
+    }
+    {
+        char *root = nw_data_root(data_dir);
+        char *saves = root ? nw_paths_dir(root, NW_PATHS_SAVES, false) : NULL;
+        nw_saveimport_start(b->platform.window, saves);
+        nw_saveexport_start(b->platform.window, saves, nw_shim_file_vfs());
+        SDL_free(saves);
+        SDL_free(root);
+    }
+    nw_rowpanel_menu("Debug");
+    nw_backend_debug_menu();
+    {
+        char *root = nw_data_root(data_dir);
+        nw_help_start(b->platform.window, root);
+        SDL_free(root);
+    }
+    b->applied = b->settings;
+    nw_audio_set_buses(b->settings.master_volume, b->settings.voice_volume);
+    nw_input_set_controls(&b->settings.controls);
+    if (!nw_audio_open()) {
+        nw_log_warn(NW_LOG_AUDIO, "no sound: %s", SDL_GetError());
+    }
+    nw_stub_set_continue(true);
+    if (!nw_game_start(nw_game_main, 1, nw_game_argv)) {
+        nw_log_error(NW_LOG_GAME, "no game thread: %s", SDL_GetError());
+        nw_audio_close();
+        nw_window_close(&b->platform);
+        return 1;
+    }
+#ifndef __EMSCRIPTEN__ /* no local sockets, the page updates itself, nothing is downloaded */
+    if (b->presence && !nw_discord_start(&(NwDiscordConfig){ .app_id = NW_DISCORD_APP_ID })) {
+        nw_log_warn(NW_LOG_NET, "discord: %s", SDL_GetError());
+    }
+    nw_discord_enable(b->settings.discord);
+    nw_update_enable(b->presence && b->settings.updates, nw_build_version);
+    if (b->presence && !nw_run_retail()) {
+        char *root = nw_data_root(data_dir);
+        if (root) {
+            nw_preview_sync_start(root);
+        }
+        SDL_free(root);
+    }
+#endif
+    char title[96];
+    SDL_snprintf(title, sizeof(title), NW_APP_NAME " v%s", nw_build_name);
+    SDL_SetWindowTitle(b->platform.window, title);
+#ifdef __EMSCRIPTEN__
+    /* A browser's thread may not block. */
+    const NwWebLoop loop = { nw_boot_web_frame, nw_boot_web_restore, nw_boot_web_finish, b };
+    return nw_web_loop(&loop);
+#else
+    while (nw_boot_frame(b)) {
+    }
+    return nw_boot_finish(b);
+#endif
 }
 
 static int nw_capture(const char *data_dir, const char *list, const char *dir, bool hardware_speed)
@@ -1647,6 +1714,7 @@ static int nw_scene_check(const char *exe, const char *data_dir, const char *pat
 }
 #endif
 
+#ifndef __EMSCRIPTEN__
 /* -1 when the game should start in the still open window, else the exit code with the window closed. */
 static int nw_setup(const char *data_dir, int max_frames, NwPlatform *window)
 {
@@ -1709,6 +1777,7 @@ static int nw_setup(const char *data_dir, int max_frames, NwPlatform *window)
     nw_platform_shutdown(&platform);
     return 0;
 }
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -1729,6 +1798,10 @@ int main(int argc, char *argv[])
     const char *aspect_arg = NULL;
     const char *crash_test = NULL;
 
+#ifdef __EMSCRIPTEN__
+    nw_web_mount(argc, argv);
+    nw_extract_in_place(true);
+#endif
     nw_log_init(argc, argv);
     nw_update_args(argc, argv);
     for (int i = 1; i < argc; i++) {
@@ -1901,7 +1974,15 @@ int main(int argc, char *argv[])
         char *root = nw_data_root(data_dir);
         bool ask = setup || !root || !nw_extract_has_disc(root);
         SDL_free(root);
+#ifdef __EMSCRIPTEN__
+        if (ask) { /* the page imports the disc before it starts the game */
+            fprintf(stderr, NW_APP_NAME ": no imported disc\n");
+            return 3;
+        }
+        int code = -1;
+#else
         int code = ask ? nw_setup(data_dir, max_frames, &window) : -1;
+#endif
         if (code >= 0) {
             return code;
         }

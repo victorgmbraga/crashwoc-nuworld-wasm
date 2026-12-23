@@ -3,6 +3,9 @@
 #include "platform/prompts.h"
 #include "port/font3d.h"
 #include "port/nameentry.h"
+#ifdef __EMSCRIPTEN__
+#include "web/web.h"
+#endif
 
 static const uint16_t nw_input_bits[NW_CONTROL_BUTTONS] = {
     NW_PAD_CROSS, NW_PAD_CIRCLE, NW_PAD_SQUARE, NW_PAD_TRIANGLE, NW_PAD_L1,     NW_PAD_R1,   NW_PAD_L2,   NW_PAD_R2,
@@ -405,6 +408,9 @@ void nw_input_poll(bool keyboard)
             nw_input_keys_used = true;
         }
     }
+#ifdef __EMSCRIPTEN__
+    nw_web_touch(&in);
+#endif
     nw_input_prompts();
     nw_input_sent = in;
     nw_pad_set(&in);

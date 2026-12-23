@@ -9,6 +9,10 @@ if(NOT nw_libclang EQUAL 0)
 endif()
 
 set(nw_tools ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+set(nw_python ${Python3_EXECUTABLE})
+if(NW_HOST_TARGET)
+  set(nw_python ${CMAKE_COMMAND} -E env NW_HOST_TARGET=${NW_HOST_TARGET} ${Python3_EXECUTABLE})
+endif()
 set(nw_gen ${CMAKE_CURRENT_BINARY_DIR}/gen)
 
 # The host compiles the patched tree (tools/patches.py), made at configure time and refreshed on changes.
@@ -46,7 +50,7 @@ add_custom_command(OUTPUT ${nw_tree}
 list(APPEND nw_registries ${nw_tree} ${CMAKE_CURRENT_SOURCE_DIR}/port/units.toml)
 
 function(nw_gen_outputs tool var)
-  execute_process(COMMAND ${Python3_EXECUTABLE} ${nw_tools}/${tool} --out ${nw_gen} --list-outputs ${ARGN}
+  execute_process(COMMAND ${nw_python} ${nw_tools}/${tool} --out ${nw_gen} --list-outputs ${ARGN}
     OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
   if(NOT result EQUAL 0)
     message(FATAL_ERROR "${tool} --list-outputs failed:\n${err}")
@@ -68,7 +72,7 @@ nw_gen_outputs(gen_dataimage.py nw_dataimage ${nw_units})
 # The tools rewrite only changed files, so an unchanged wrapper is not recompiled.
 add_custom_command(OUTPUT ${nw_gen}/wrappers.stamp
   BYPRODUCTS ${nw_wrappers}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/tu_filter.py ${nw_units} --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/tu_filter.py ${nw_units} --out ${nw_gen}
   COMMAND ${CMAKE_COMMAND} -E touch ${nw_gen}/wrappers.stamp
   DEPENDS ${nw_tools}/tu_filter.py ${nw_tools}/nwunits.py ${nw_tools}/nwclang.py ${nw_decomp_sources} ${nw_registries}
   COMMENT "Generating the decomp wrapper units"
@@ -76,8 +80,8 @@ add_custom_command(OUTPUT ${nw_gen}/wrappers.stamp
 # Port definitions decide port vs stub, so these also follow src/.
 add_custom_command(OUTPUT ${nw_gen}/stubs.stamp
   BYPRODUCTS ${nw_stubs} ${nw_funcmaps}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/gen_stubs.py ${nw_units} --out ${nw_gen}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/gen_funcmap.py ${nw_units} --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/gen_stubs.py ${nw_units} --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/gen_funcmap.py ${nw_units} --out ${nw_gen}
   COMMAND ${CMAKE_COMMAND} -E touch ${nw_gen}/stubs.stamp
   DEPENDS ${nw_tools}/gen_stubs.py ${nw_tools}/gen_funcmap.py ${nw_tools}/nwunits.py
     ${nw_decomp_sources} ${nw_registries} ${nw_port_sources}
@@ -85,8 +89,8 @@ add_custom_command(OUTPUT ${nw_gen}/stubs.stamp
   VERBATIM)
 add_custom_command(OUTPUT ${nw_gen}/types.stamp
   BYPRODUCTS ${nw_gen}/typedb.json ${nw_ps2types}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/typedb.py --decomp ${nw_decomp} --out ${nw_gen}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/gen_ps2types.py --typedb ${nw_gen}/typedb.json --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/typedb.py --decomp ${nw_decomp} --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/gen_ps2types.py --typedb ${nw_gen}/typedb.json --out ${nw_gen}
   COMMAND ${CMAKE_COMMAND} -E touch ${nw_gen}/types.stamp
   DEPENDS ${nw_tools}/typedb.py ${nw_tools}/gen_ps2types.py ${nw_tools}/nwunits.py ${nw_tools}/nwclang.py
     ${nw_decomp_headers} ${nw_tree}
@@ -94,7 +98,7 @@ add_custom_command(OUTPUT ${nw_gen}/types.stamp
   VERBATIM)
 add_custom_command(OUTPUT ${nw_gen}/converters.stamp
   BYPRODUCTS ${nw_converters}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/gen_converters.py --typedb ${nw_gen}/typedb.json --out ${nw_gen}
+  COMMAND ${nw_python} ${nw_tools}/gen_converters.py --typedb ${nw_gen}/typedb.json --out ${nw_gen}
   COMMAND ${CMAKE_COMMAND} -E touch ${nw_gen}/converters.stamp
   DEPENDS ${nw_gen}/types.stamp ${nw_tools}/gen_converters.py ${nw_tools}/gen_ps2types.py
     ${CMAKE_CURRENT_SOURCE_DIR}/port/convert.toml
@@ -103,7 +107,7 @@ add_custom_command(OUTPUT ${nw_gen}/converters.stamp
 add_custom_target(nuworld_types DEPENDS ${nw_gen}/types.stamp ${nw_gen}/converters.stamp)
 add_custom_command(OUTPUT ${nw_gen}/dataimage.stamp
   BYPRODUCTS ${nw_dataimage}
-  COMMAND ${Python3_EXECUTABLE} ${nw_tools}/gen_dataimage.py ${nw_units} --typedb ${nw_gen}/typedb.json
+  COMMAND ${nw_python} ${nw_tools}/gen_dataimage.py ${nw_units} --typedb ${nw_gen}/typedb.json
     --out ${nw_gen}
   COMMAND ${CMAKE_COMMAND} -E touch ${nw_gen}/dataimage.stamp
   DEPENDS ${nw_gen}/types.stamp ${nw_tools}/gen_dataimage.py ${nw_tools}/gen_converters.py ${nw_tools}/typedb.py
@@ -120,7 +124,13 @@ set(nw_decomp_flags
   -Werror=int-to-pointer-cast -Werror=incompatible-pointer-types -Werror=incompatible-function-pointer-types
   -Werror=return-type)
 
-list(APPEND nw_decomp_flags -ffp-exception-behavior=maytrap)
+if(EMSCRIPTEN)
+  # Only for what softdouble.py rewrites: clang needs the second flag to emit the constrained operations for wasm,
+  # and its wasm backend crashes on some of them.
+  set(nw_fp_flags -ffp-exception-behavior=maytrap "SHELL:-Xclang -fexperimental-strict-floating-point")
+else()
+  list(APPEND nw_decomp_flags -ffp-exception-behavior=maytrap)
+endif()
 # The decomp's libm, not values clang folds with the build machine's libm (glibc and UCRT differ).
 foreach(fn sin cos tan asin acos atan atan2 exp log log10 pow fmod)
   list(APPEND nw_decomp_flags -fno-builtin-${fn} -fno-builtin-${fn}f)
@@ -133,7 +143,7 @@ list(FILTER nw_sources INCLUDE REGEX "\\.c$")
 add_library(nuworld_decomp OBJECT ${nw_sources})
 add_dependencies(nuworld_decomp nuworld_gen)
 target_include_directories(nuworld_decomp PRIVATE ${nw_decomp_includes})
-target_compile_options(nuworld_decomp PRIVATE ${nw_decomp_flags})
+target_compile_options(nuworld_decomp PRIVATE ${nw_decomp_flags} ${nw_fp_flags})
 
 # The converters include every decomp header, so they build with the decomp flags.
 set(nw_data_sources src/data/convert.c src/data/elf.c src/data/image.c src/data/xhooks.c ${nw_converters})
@@ -169,6 +179,10 @@ set(nw_game_sources ${nw_dataimage} src/gfx/dma.c src/gfx/fx2.c src/gfx/nulight.
   src/shim/ee.c
   src/shim/file.c src/shim/gs.c src/shim/libc.c src/shim/pad.c src/shim/sif.c)
 list(FILTER nw_game_sources INCLUDE REGEX "\\.c$")
+if(EMSCRIPTEN)
+  list(APPEND nw_game_sources src/web/loose.c)
+  set_property(SOURCE ${nw_sources} APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/web/loose.c)
+endif()
 add_library(nuworld_game STATIC $<TARGET_OBJECTS:nuworld_decomp> ${nw_game_sources})
 nw_embed_dir(nuworld_game nw_prompt_icons ${CMAKE_CURRENT_SOURCE_DIR}/assets/prompts)
 nw_embed(nuworld_game nw_hubgem_toml ${CMAKE_CURRENT_SOURCE_DIR}/assets/hubgem.toml)
@@ -193,7 +207,7 @@ add_custom_command(OUTPUT ${nw_title_logo}
 nw_embed(nuworld_game nw_title_logo_ghg ${nw_title_logo})
 add_dependencies(nuworld_game nuworld_gen nuworld_types)
 target_include_directories(nuworld_game PRIVATE ${nw_decomp_includes} ${nw_gen})
-target_compile_options(nuworld_game PRIVATE ${nw_decomp_flags} -Wall -Wextra)
+target_compile_options(nuworld_game PRIVATE ${nw_decomp_flags} ${nw_fp_flags} -Wall -Wextra)
 # The EE's double rounding.
 set_target_properties(nuworld_decomp nuworld_game PROPERTIES
   C_COMPILER_LAUNCHER "${Python3_EXECUTABLE};${nw_tools}/softdouble.py")
@@ -234,56 +248,61 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_ps2types PRIVATE -Wall -Wextra)
   add_test(NAME ps2types COMMAND nuworld_test_ps2types)
 
+  # The game's command line; as WebAssembly, in Node.
+  set(nw_game $<TARGET_FILE:crashwoc-nuworld>)
+  if(EMSCRIPTEN)
+    set(nw_game ${CMAKE_CURRENT_BINARY_DIR}/nuworld-headless)
+  endif()
   add_test(NAME data-image-retail
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py $<TARGET_FILE:crashwoc-nuworld>
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${nw_game}
       --data-dir {root} --check-data)
   set_tests_properties(data-image-retail PROPERTIES SKIP_RETURN_CODE 77)
   # --loads 1: until the first load screen ends (BGLoadSfx's loader).
   add_test(NAME boot-check
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py $<TARGET_FILE:crashwoc-nuworld>
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${nw_game}
       --data-dir {root} --stepped --boot-check --loads 1)
   set_tests_properties(boot-check PROPERTIES SKIP_RETURN_CODE 77)
   # --loads 2: until the title cut movie has loaded (BGLoadCutScene's loader).
   add_test(NAME boot-cut
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py $<TARGET_FILE:crashwoc-nuworld>
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${nw_game}
       --data-dir {root} --stepped --boot-check --loads 2)
   set_tests_properties(boot-cut PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME boot-cut-trace
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py $<TARGET_FILE:crashwoc-nuworld> {root})
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py ${nw_game} {root})
   set_tests_properties(boot-cut-trace PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME boot-cut-pcsx2
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py $<TARGET_FILE:crashwoc-nuworld> {root}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py ${nw_game} {root}
       --pcsx2 ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pcsx2_title_cut.txt)
   set_tests_properties(boot-cut-pcsx2 PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME boot-cut-instant
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py $<TARGET_FILE:crashwoc-nuworld> {root}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/cut_trace.py ${nw_game} {root}
       --pcsx2 ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pcsx2_title_cut.txt --instant)
   set_tests_properties(boot-cut-instant PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME title-frames-pcsx2
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/title_capture.py $<TARGET_FILE:crashwoc-nuworld> {root}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/title_capture.py ${nw_game} {root}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pcsx2_title_frames.txt ${CMAKE_CURRENT_BINARY_DIR}/title-frames)
   set_tests_properties(title-frames-pcsx2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   add_test(NAME check-scenes-retail
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py $<TARGET_FILE:crashwoc-nuworld>
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${nw_game}
       --data-dir {root} --check-scenes)
   set_tests_properties(check-scenes-retail PROPERTIES SKIP_RETURN_CODE 77)
   add_test(NAME scene-render-retail
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py $<TARGET_FILE:crashwoc-nuworld>
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${nw_game}
       --data-dir {root} --scene-check all)
   set_tests_properties(scene-render-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # Needs $CRASHWOC_TOOLING (skipped without it).
   add_test(NAME scene-hashes-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tools/gsc_hash.py --data-dir {root} --compare $<TARGET_FILE:crashwoc-nuworld>)
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/gsc_hash.py --data-dir {root} --compare ${nw_game})
   set_tests_properties(scene-hashes-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   # Needs $CRASHWOC_TOOLING and $WRATHSDK.
   add_test(NAME disc-decode-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tools/disc_check.py --data-dir {root} --compare $<TARGET_FILE:crashwoc-nuworld>)
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/disc_check.py --data-dir {root} --compare ${nw_game})
   set_tests_properties(disc-decode-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
   add_test(NAME vu1-disasm-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
@@ -292,7 +311,7 @@ if(NUWORLD_TESTS)
   # Every gameplay level: LData 0-34, 36 and 37.
   add_test(NAME levels-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py $<TARGET_FILE:crashwoc-nuworld> {root} -j 8
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py ${nw_game} {root} -j 8
       cold_a volcano water west_a earth avalanch coral snow jungle snow_b castle jungle_a garden farm toonarmy
       fire_r castle_a castle_c fire_fly western droid earth_b fire_b water_b weath_b space_b space_a cast_bug west_b
       cold_b weather ballsof s_balls space_r seashell airship hub)
@@ -300,7 +319,7 @@ if(NUWORLD_TESTS)
   # The same levels as the PAL v1.03 PS2's game at 50 Hz, its recordings (.ppd) on the pad.
   add_test(NAME levels-pal103-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py $<TARGET_FILE:crashwoc-nuworld> {root} -j 8 --revision 1.03
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py ${nw_game} {root} -j 8 --revision 1.03
       cold_a volcano water west_a earth avalanch coral snow jungle snow_b castle jungle_a garden farm toonarmy
       fire_r castle_a castle_c fire_fly western droid earth_b fire_b water_b weath_b space_b space_a cast_bug west_b
       cold_b weather ballsof s_balls space_r seashell airship hub)
@@ -308,7 +327,7 @@ if(NUWORLD_TESTS)
   # Title, intro, hub, a level and the hub again keep as many scene GPU objects alive at both hubs.
   add_test(NAME scene-free-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
-      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py $<TARGET_FILE:crashwoc-nuworld> {root} --vblanks 100
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/level_check.py ${nw_game} {root} --vblanks 100
       intro,farm,hub)
   set_tests_properties(scene-free-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 
@@ -370,6 +389,7 @@ if(NUWORLD_TESTS)
   target_link_libraries(nuworld_test_subtitles PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
   add_test(NAME subtitles COMMAND nuworld_test_subtitles)
   # NUWORLD_FP_TRAPS: a NaN on the game thread stops the program with where it was made; "all" goes on past it.
+  if(NOT EMSCRIPTEN) # WebAssembly has no FPU exceptions
   add_executable(nuworld_test_fptrap tests/c/test_fptrap.c)
   target_compile_options(nuworld_test_fptrap PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_fptrap PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
@@ -381,6 +401,7 @@ if(NUWORLD_TESTS)
   add_test(NAME fp-traps-all COMMAND nuworld_test_fptrap)
   set_tests_properties(fp-traps-all PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=all
     PASS_REGULAR_EXPRESSION "fp trap: invalid operation at .*fptrap: the game thread returned")
+  endif()
 
   add_executable(nuworld_test_nugscn tests/c/test_nugscn.c)
   add_dependencies(nuworld_test_nugscn nuworld_types)
@@ -530,6 +551,13 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_hle PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_hle PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
   add_test(NAME hle COMMAND nuworld_test_hle)
+  if(EMSCRIPTEN) # their own float arithmetic rounds toward zero, natively by the thread's rounding mode
+    foreach(target nuworld_test_gameplay nuworld_test_hle)
+      target_compile_options(${target} PRIVATE ${nw_fp_flags} -ffp-contract=off -fno-builtin-exp2f)
+      set_target_properties(${target} PROPERTIES
+        C_COMPILER_LAUNCHER "${Python3_EXECUTABLE};${nw_tools}/softdouble.py;--test")
+    endforeach()
+  endif()
 
   # Brings its own funcmap (fake code addresses).
   add_executable(nuworld_test_convert tests/c/test_convert.c)

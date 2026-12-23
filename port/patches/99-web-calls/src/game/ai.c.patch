@@ -1,0 +1,20 @@
+--- a/src/game/ai.c
++++ b/src/game/ai.c
+@@ -4148,7 +4148,7 @@ NW_HOST_LOOSE_CALLS void MoveCreature(struct creature_s *c)
+                          c->cmdcurr->i);
+                 break;
+             case 0x85:
+-                ((aicmdfn_t)c->cmdcurr->i)(c, pos);
++                NW_LOOSE_CALL(aicmdfn_t, c->cmdcurr->i, c, pos);
+                 break;
+             case 0x01:
+                 c->ai.i0 = c->cmdcurr->i;
+@@ -5389,7 +5389,7 @@ rotdone:
+                         }
+                         break;
+                     case 20:
+-                        if (((aieventfn_t)c->ai.event_function[i])(c, pos)) {
++                        if (NW_LOOSE_CALL(aieventfn_t, c->ai.event_function[i], c, pos)) {
+                             hit = i;
+                         }
+                         break;

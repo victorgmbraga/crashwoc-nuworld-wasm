@@ -50,7 +50,7 @@
          while (lp > 0) {
              *WriteData++ = *CurData++;
              *WriteData++ = *CurData++;
-+#ifdef NW_HOST /* the upper half of a host pointer */
++#if defined(NW_HOST) && __SIZEOF_POINTER__ == 8 /* the upper half of a host pointer */
 +            *WriteData++ = *CurData++;
 +            *WriteData++ = *CurData++;
 +#endif

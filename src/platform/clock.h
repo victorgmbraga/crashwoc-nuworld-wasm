@@ -24,6 +24,8 @@ typedef struct NwPacer {
 uint64_t nw_pacer_next(uint64_t next, uint64_t now, uint64_t period);
 /* hz 0: no cap. */
 void nw_pacer_wait(NwPacer *p, unsigned hz);
+/* For callers that cannot wait: false when the next frame is not due yet. */
+bool nw_pacer_due(NwPacer *p, unsigned hz);
 
 unsigned nw_clock_due(NwClockTiming *t, uint64_t now);
 uint64_t nw_clock_deadline(const NwClockTiming *t);
@@ -52,6 +54,8 @@ typedef struct NwClock {
 
 bool nw_clock_start(NwClock *c, NwClockMode mode, unsigned hz, NwClockEdge on_edge, void *user);
 void nw_clock_stop(NwClock *c);
+/* Every real-time clock stands still from now on, or goes on from where it was. Any thread, never waits. */
+void nw_clock_hold(bool on);
 uint64_t nw_clock_edges(NwClock *c);
 /* The edges and the part of a period since the last of them (at most 1). */
 double nw_clock_time(NwClock *c);
