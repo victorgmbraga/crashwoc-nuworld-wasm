@@ -5,7 +5,7 @@
 
 #include <SDL3/SDL.h>
 
-#define NW_GLC_PROGRAMS 32
+#define NW_GLC_PROGRAMS 96
 #define NW_GLC_LOCATIONS 64 /* Emscripten counts a program's from 1, an array's elements one by one */
 #define NW_GLC_BYTES 64
 

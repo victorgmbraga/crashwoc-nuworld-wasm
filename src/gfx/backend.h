@@ -30,4 +30,8 @@ const NwPacket *nw_backend_frame(int width, int height, double now);
 /* The back buffer at the scale, without the overlay; false with SDL's error. */
 bool nw_backend_save(const char *path);
 
+#ifdef NW_GL21
+bool nw_backend_unshown(void);
+#endif
+
 #endif

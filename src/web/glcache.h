@@ -3,7 +3,9 @@
 #ifndef NUWORLD_WEB_GLCACHE_H
 #define NUWORLD_WEB_GLCACHE_H
 
+#ifdef __EMSCRIPTEN__
 #include <GLES3/gl3.h>
+#endif
 
 /* After anything else changed the context's state (Dear ImGui), or the context is new. */
 void nw_glc_forget(void);
@@ -24,6 +26,35 @@ void nw_glc_delete_program(GLuint program);
 bool nw_glc_uniform(GLint location, const void *value, size_t size);
 
 #ifndef NW_GLC_PLAIN
+#ifndef __EMSCRIPTEN__
+#undef glEnable
+#undef glDisable
+#undef glDepthFunc
+#undef glDepthMask
+#undef glColorMask
+#undef glBlendFuncSeparate
+#undef glBlendEquationSeparate
+#undef glBindVertexArray
+#undef glDeleteVertexArrays
+#undef glUseProgram
+#undef glDeleteProgram
+#undef glUniform1i
+#undef glUniform1f
+#undef glUniform2i
+#undef glUniform3i
+#undef glUniform4i
+#undef glUniform3ui
+#undef glUniform4ui
+#undef glUniform4f
+#undef glUniform3fv
+#undef glUniform4fv
+#undef glUniform4uiv
+#undef glUniformMatrix3fv
+#undef glUniformMatrix4fv
+#define NW_GLC_CALL(name) nw_##name
+#else
+#define NW_GLC_CALL(name) name
+#endif
 #define glEnable(cap) nw_glc_enable(cap, GL_TRUE)
 #define glDisable(cap) nw_glc_enable(cap, GL_FALSE)
 #define glDepthFunc nw_glc_depth_func
@@ -49,18 +80,19 @@ bool nw_glc_uniform(GLint location, const void *value, size_t size);
             call(location, count, __VA_ARGS__); \
         } \
     } while (0)
-#define glUniform1i(l, ...) NW_GLC_SET(glUniform1i, l, GLint, __VA_ARGS__)
-#define glUniform2i(l, ...) NW_GLC_SET(glUniform2i, l, GLint, __VA_ARGS__)
-#define glUniform3i(l, ...) NW_GLC_SET(glUniform3i, l, GLint, __VA_ARGS__)
-#define glUniform4i(l, ...) NW_GLC_SET(glUniform4i, l, GLint, __VA_ARGS__)
-#define glUniform3ui(l, ...) NW_GLC_SET(glUniform3ui, l, GLuint, __VA_ARGS__)
-#define glUniform4ui(l, ...) NW_GLC_SET(glUniform4ui, l, GLuint, __VA_ARGS__)
-#define glUniform4f(l, ...) NW_GLC_SET(glUniform4f, l, GLfloat, __VA_ARGS__)
-#define glUniform3fv(l, n, v) NW_GLC_SET_V(glUniform3fv, l, n, 12, v, v)
-#define glUniform4fv(l, n, v) NW_GLC_SET_V(glUniform4fv, l, n, 16, v, v)
-#define glUniform4uiv(l, n, v) NW_GLC_SET_V(glUniform4uiv, l, n, 16, v, v)
-#define glUniformMatrix3fv(l, n, t, v) NW_GLC_SET_V(glUniformMatrix3fv, l, n, 36, v, t, v)
-#define glUniformMatrix4fv(l, n, t, v) NW_GLC_SET_V(glUniformMatrix4fv, l, n, 64, v, t, v)
+#define glUniform1i(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform1i), l, GLint, __VA_ARGS__)
+#define glUniform2i(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform2i), l, GLint, __VA_ARGS__)
+#define glUniform3i(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform3i), l, GLint, __VA_ARGS__)
+#define glUniform4i(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform4i), l, GLint, __VA_ARGS__)
+#define glUniform3ui(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform3ui), l, GLuint, __VA_ARGS__)
+#define glUniform4ui(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform4ui), l, GLuint, __VA_ARGS__)
+#define glUniform1f(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform1f), l, GLfloat, __VA_ARGS__)
+#define glUniform4f(l, ...) NW_GLC_SET(NW_GLC_CALL(glUniform4f), l, GLfloat, __VA_ARGS__)
+#define glUniform3fv(l, n, v) NW_GLC_SET_V(NW_GLC_CALL(glUniform3fv), l, n, 12, v, v)
+#define glUniform4fv(l, n, v) NW_GLC_SET_V(NW_GLC_CALL(glUniform4fv), l, n, 16, v, v)
+#define glUniform4uiv(l, n, v) NW_GLC_SET_V(NW_GLC_CALL(glUniform4uiv), l, n, 16, v, v)
+#define glUniformMatrix3fv(l, n, t, v) NW_GLC_SET_V(NW_GLC_CALL(glUniformMatrix3fv), l, n, 36, v, t, v)
+#define glUniformMatrix4fv(l, n, t, v) NW_GLC_SET_V(NW_GLC_CALL(glUniformMatrix4fv), l, n, 64, v, t, v)
 #endif
 
 #endif

@@ -1,0 +1,498 @@
+/* gfx/vu.h for OpenGL 2.1 (NUWORLD_GL21): the Mali-450, whose fragment stage has 16-bit floats and no integers, and whose
+ * vertex stage reads no textures. In place of the one program that is the GS's texture unit there is a small program per
+ * draw state: the GPU filters, wraps and blends, and the palettes are applied when a texture is uploaded.
+ * Not drawn yet: skins, particles, depth CLUTs, the frame-copy programs (water, glass) and the port's own gems. */
+#include "gfx/vu.h"
+
+#include <string.h>
+
+#include <SDL3/SDL.h>
+
+#include "gfx/gl.h"
+#include "gfx/vif.h"
+#include "platform/log.h"
+
+/* v_col carries every scale, so that the fragment program is one product. GS alpha 0x80 is 1.0 in the frame. */
+static const char nw_vu21_vs[] =
+    "attribute vec4 a_pos;\n" /* x, y, z, the normal's x */
+    "attribute vec4 a_tex;\n" /* u, v x4096, the normal's y, z x4096 */
+    "attribute vec4 a_col;\n"
+    "uniform mat4 u_lv;\n"
+    "uniform vec4 u_diffuse;\n"
+    "uniform vec4 u_ambient;\n"
+    "uniform vec4 u_lightdir[3];\n"
+    "uniform vec4 u_lightcol[3];\n"
+    "uniform vec4 u_uvoff;\n"
+    "uniform vec4 u_sprite;\n"
+    "uniform vec4 u_uv[4];\n"
+    "uniform vec4 u_vu[2];\n"
+    "uniform vec4 u_scale;\n" /* the colour's, the alpha's, the v's offset and factor (a surface is upside down) */
+    "#if PROGRAM == WATERUV\n"
+    "uniform vec4 u_wave[32];\n"
+    "#endif\n"
+    "varying vec4 v_col;\n"
+    "varying vec2 v_uv;\n"
+    "void main()\n"
+    "{\n"
+    "    vec4 c;\n"
+    "    vec2 st;\n"
+    "    vec4 p = vec4(a_pos.xyz, 1.0);\n"
+    "    vec3 n = vec3(a_pos.w, a_tex.zw * (1.0 / 4096.0));\n"
+    "#if PROGRAM == FACEON\n"
+    "    vec2 corner = 1.0 - 2.0 * a_tex.xy;\n"
+    "    gl_Position = u_lv * p;\n"
+    "    gl_Position.xy += corner * a_tex.zw * u_sprite.xy;\n"
+    "    st = a_tex.xy;\n"
+    "    c = a_col;\n"
+    "#elif PROGRAM == FACEY\n"
+    "    vec2 corner = 1.0 - 2.0 * a_tex.xy;\n"
+    "    p.xyz += vec3(0.0, corner.y * a_tex.w, 0.0) - corner.x * a_tex.z * u_sprite.xyz;\n"
+    "    gl_Position = u_lv * p;\n"
+    "    st = a_tex.xy;\n"
+    "    c = a_col;\n"
+    "#elif PROGRAM == WATERUV\n"
+    "    vec4 wave = u_wave[int(mod(a_tex.z, 32.0))];\n"
+    "    p.y += wave.w;\n"
+    "    gl_Position = u_lv * p;\n"
+    "    st = wave.xy * u_vu[0].z + (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n"
+    "    c = a_col;\n"
+    "#else\n"
+    "    gl_Position = u_lv * p;\n"
+    "#if PROGRAM == TRIXUV\n"
+    "    st = vec2(dot(u_uv[0].xyz, n), dot(u_uv[1].xyz, n)) + u_uv[3].xy;\n"
+    "    c = u_diffuse;\n"
+    "#else\n"
+    "    st = (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n"
+    "#if PROGRAM == TRICU\n"
+    "    c = a_col;\n"
+    "#else\n"
+    "    vec3 nl = max(vec3(dot(u_lightdir[0].xyz, n), dot(u_lightdir[1].xyz, n), dot(u_lightdir[2].xyz, n)), 0.0);\n"
+    "    vec4 lit = u_lightcol[0] * nl.x + u_lightcol[1] * nl.y + u_lightcol[2] * nl.z;\n"
+    "#if PROGRAM == TRIC\n"
+    "    c = vec4(a_col.rgb + u_diffuse.rgb * (u_ambient.rgb + lit.rgb), a_col.a);\n"
+    "#elif PROGRAM == TRICA\n"
+    "    c = vec4(a_col.rgb, a_col.a * min(lit.a, 1.0));\n"
+    "    st += u_uvoff.xy;\n"
+    "#else\n"
+    "    c = vec4((u_ambient.rgb + lit.rgb) * a_col.rgb, a_col.a);\n"
+    "    st += u_uvoff.xy;\n"
+    "#endif\n"
+    "#endif\n"
+    "#endif\n"
+    "#endif\n"
+    "    v_col = clamp(c, 0.0, 255.0) * u_scale.xxxy;\n"
+    "    v_uv = vec2(st.x, u_scale.z + st.y * u_scale.w);\n"
+    "}\n";
+
+static const char nw_vu21_fs[] =
+    "varying vec4 v_col;\n"
+    "varying vec2 v_uv;\n"
+    "uniform sampler2D u_tex;\n"
+    "uniform float u_aref;\n"
+    "void main()\n"
+    "{\n"
+    "#if TEXTURE == 1\n"
+    "    vec4 c = v_col * texture2D(u_tex, v_uv);\n"
+    "#elif TEXTURE == 2\n"
+    "    vec4 c = vec4(v_col.rgb * texture2D(u_tex, v_uv).rgb, v_col.a);\n"
+    "#else\n"
+    "    vec4 c = v_col;\n"
+    "#endif\n"
+    "#if TEST == 1\n"
+    "    if (c.a < u_aref) discard;\n"
+    "#elif TEST == 2\n"
+    "    if (c.a >= u_aref) discard;\n"
+    "#elif TEST == 3\n"
+    "    if (abs(c.a - u_aref) >= 0.0039) discard;\n"
+    "#elif TEST == 4\n"
+    "    if (abs(c.a - u_aref) < 0.0039) discard;\n"
+    "#endif\n"
+    "#if ASCOLOUR\n"
+    "    c.rgb = c.aaa;\n"
+    "#endif\n"
+    "    gl_FragColor = c;\n"
+    "}\n";
+
+enum { TEST_NONE, TEST_GE, TEST_LT, TEST_EQ, TEST_NE, TESTS };
+enum { TEX_NONE, TEX_RGBA, TEX_RGB, TEX_MODES };
+
+typedef struct NwVu21 {
+    GLuint prog;
+    bool failed;
+    GLint lv, diffuse, ambient, lightdir, lightcol, uvoff, sprite, uv, vu, scale, wave, aref;
+    uint32_t waves; /* the table its uniforms hold */
+} NwVu21;
+
+static NwVu21 nw_vu21[NW_VU_PROGRAMS][TEX_MODES][TESTS][2];
+static NwTexFilter nw_vu_filter_mode;
+static bool nw_vu_alpha = true;
+static float nw_vu21_wave[32][4];
+static uint32_t nw_vu21_waves;
+static const NwVuObject *nw_vu21_object;
+
+static GLuint nw_vu21_shader(GLenum type, const char *head, const char *src)
+{
+    const GLchar *parts[3] = { nw_gl_glsl(), head, src };
+    GLuint s = glCreateShader(type);
+    GLint ok = 0;
+    glShaderSource(s, 3, parts, NULL);
+    glCompileShader(s);
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = "";
+        glGetShaderInfoLog(s, sizeof(log), NULL, log);
+        nw_log_error(NW_LOG_GL, "vu21: shader: %s", log);
+    }
+    return s;
+}
+
+/* Linked at the first draw that needs it. */
+static NwVu21 *nw_vu21_program(NwVuProgram program, int texture, int test, bool ascolour)
+{
+    static const char *const names[] = { "TRIC", "TRICU", "TRICA", "TRICDV", "FACEON", "FACEY", "SKIN", "TRIXUV",
+                                         "SKINXUV", "PTL", "WATER", "WATERUV" };
+    NwVu21 *v = &nw_vu21[program][texture][test][ascolour];
+    if (v->prog || v->failed) {
+        return v->failed ? NULL : v;
+    }
+    char head[512];
+    int n = SDL_snprintf(head, sizeof(head), "#define PROGRAM %d\n#define TEXTURE %d\n#define TEST %d\n#define ASCOLOUR %d\n",
+                         (int)program, texture, test, ascolour);
+    for (size_t i = 0; i < SDL_arraysize(names); i++) {
+        n += SDL_snprintf(head + n, sizeof(head) - (size_t)n, "#define %s %d\n", names[i], (int)i);
+    }
+    GLuint vs = nw_vu21_shader(GL_VERTEX_SHADER, head, nw_vu21_vs), fs = nw_vu21_shader(GL_FRAGMENT_SHADER, head, nw_vu21_fs);
+    GLuint p = v->prog = glCreateProgram();
+    GLint ok = 0;
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "a_pos");
+    glBindAttribLocation(p, 1, "a_tex");
+    glBindAttribLocation(p, 2, "a_col");
+    glLinkProgram(p);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = "";
+        glGetProgramInfoLog(p, sizeof(log), NULL, log);
+        nw_log_error(NW_LOG_GL, "vu21: program %d %d %d %d: %s", (int)program, texture, test, ascolour, log);
+        v->failed = true;
+        return NULL;
+    }
+    v->lv = glGetUniformLocation(p, "u_lv");
+    v->diffuse = glGetUniformLocation(p, "u_diffuse");
+    v->ambient = glGetUniformLocation(p, "u_ambient");
+    v->lightdir = glGetUniformLocation(p, "u_lightdir");
+    v->lightcol = glGetUniformLocation(p, "u_lightcol");
+    v->uvoff = glGetUniformLocation(p, "u_uvoff");
+    v->sprite = glGetUniformLocation(p, "u_sprite");
+    v->uv = glGetUniformLocation(p, "u_uv");
+    v->vu = glGetUniformLocation(p, "u_vu");
+    v->scale = glGetUniformLocation(p, "u_scale");
+    v->wave = glGetUniformLocation(p, "u_wave");
+    v->aref = glGetUniformLocation(p, "u_aref");
+    glUseProgram(p);
+    glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
+    return v;
+}
+
+bool nw_vu_init(void)
+{
+    memset(nw_vu21, 0, sizeof(nw_vu21));
+    nw_vu_unbound();
+    return true;
+}
+
+void nw_vu_shutdown(void)
+{
+    NwVu21 *v = &nw_vu21[0][0][0][0];
+    for (size_t i = 0; i < sizeof(nw_vu21) / sizeof(*v); i++) {
+        glDeleteProgram(v[i].prog);
+    }
+    memset(nw_vu21, 0, sizeof(nw_vu21));
+}
+
+NwVuProgram nw_vu_program(const char *package)
+{
+    static const struct {
+        const char *name;
+        NwVuProgram program;
+    } map[] = {
+        { "vu_load_tricu_mpg", NW_VU_TRICU },     { "vu_load_trica_mpg", NW_VU_TRICA },
+        { "vu_load_tricdv_mpg", NW_VU_TRICDV },   { "vu_load_xformuv_mpg", NW_VU_TRIXUV },
+        { "vu_load_fx2_mpg", NW_VU_TRICU },       { "vu_load_water_mpg", NW_VU_WATER },
+        { "vu_load_wateruv_mpg", NW_VU_WATERUV }, { "vu_load_glass_mpg", NW_VU_TRIGLASS },
+    };
+    for (size_t i = 0; package && i < SDL_arraysize(map); i++) {
+        if (strcmp(package, map[i].name) == 0) {
+            return map[i].program;
+        }
+    }
+    return NW_VU_TRIC;
+}
+
+bool nw_vu21_draws(NwVuProgram program)
+{
+    return program <= NW_VU_FACEY || program == NW_VU_TRIXUV || program == NW_VU_WATERUV;
+}
+
+/* Unit 0 alone, whose texture is known until something else binds. */
+static GLuint nw_vu21_bound;
+
+void nw_vu_unbound(void)
+{
+    nw_vu21_bound = ~0u;
+}
+
+void nw_vu_bind(uint32_t unit, unsigned int tex)
+{
+    if (unit) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glActiveTexture(GL_TEXTURE0);
+    } else if (nw_vu21_bound != tex) {
+        glBindTexture(GL_TEXTURE_2D, nw_vu21_bound = tex);
+    }
+}
+
+/* The sampler's state is the texture's: set when a material asks for another one. */
+static void nw_vu21_sampler(NwVuTexture *t, const NwMtlState *s)
+{
+    static const GLint min[3] = { GL_NEAREST, GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST };
+    bool forced = nw_vu_filter_mode != NW_FILTER_RETAIL && !t->surface;
+    bool mag = forced ? nw_vu_filter_mode == NW_FILTER_BILINEAR : s->mmag;
+    int minify = s->mmin >= 2 && s->mxl && !t->surface ? 2 : forced ? mag : s->mmin != 0;
+    uint8_t want = (uint8_t)(0x80 | mag | minify << 1 | (s->wms == 1) << 3 | (s->wmt == 1) << 4);
+    if (t->sampler == want) {
+        return;
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min[minify]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, s->wms == 1 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, s->wmt == 1 ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+    t->sampler = want;
+}
+
+uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial *m, NwMtlPass pass[2])
+{
+    (void)program;
+    static const GLenum ztst[4] = { GL_NEVER, GL_ALWAYS, GL_LEQUAL, GL_LESS };
+    nw_vu21_object = o;
+    glDepthFunc(ztst[m->state.ztst & 3]);
+    if (m->tex && m->tex->index) {
+        nw_vu_bind(0, m->tex->index);
+        nw_vu21_sampler((NwVuTexture *)m->tex, &m->state);
+    }
+    return nw_mtl_passes(&m->state, pass);
+}
+
+/* The program follows from the pass, so all of the state is set here. */
+void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pass)
+{
+    static const GLenum ops[] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT };
+    static const GLenum factors[] = { GL_ZERO,      GL_ONE,       GL_SRC_ALPHA,          GL_ONE_MINUS_SRC_ALPHA,
+                                      GL_DST_COLOR, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA };
+    const NwVuObject *o = nw_vu21_object;
+    NwMtlBlend b = { 0 };
+    if (m->state.abe && nw_mtl_blend(m->state.alpha, &b)) {
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(ops[b.op], GL_FUNC_ADD);
+        glBlendFuncSeparate(factors[b.src], factors[b.dst], GL_ONE, GL_ZERO);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    int test = TEST_NONE;
+    float ref = m->state.aref;
+    switch (m->state.ate ? m->state.atst : 1) {
+    case 0: test = TEST_GE; ref = 1024.0f; break;
+    case 1: break;
+    case 2: test = TEST_LT; break;
+    case 3: test = TEST_LT; ref += 1.0f; break;
+    case 4: test = TEST_EQ; break;
+    case 5: test = TEST_GE; break;
+    case 6: test = TEST_GE; ref += 1.0f; break;
+    default: test = TEST_NE; break;
+    }
+    if (pass->failed && test) {
+        static const uint8_t opposite[TESTS] = { TEST_NONE, TEST_LT, TEST_GE, TEST_NE, TEST_EQ };
+        test = opposite[test];
+    }
+    if (test == TEST_GE && ref <= 0.0f) {
+        test = TEST_NONE;
+    }
+    if (test == TEST_GE || test == TEST_LT) {
+        ref -= 0.25f; /* the GPU's product is not the GS's to the last bit */
+    }
+    bool textured = m->tex && m->tex->index;
+    bool surface = textured && m->tex->surface;
+    NwVu21 *v = nw_vu21_program(program, !textured ? TEX_NONE : m->tex->tcc || !surface ? TEX_RGBA : TEX_RGB, test,
+                                m->state.abe && b.as_colour);
+    glColorMask(pass->rgb, pass->rgb, pass->rgb, pass->alpha && nw_vu_alpha);
+    glDepthMask(pass->z);
+    if (!v) {
+        return;
+    }
+    glUseProgram(v->prog);
+    glUniformMatrix4fv(v->lv, 1, GL_FALSE, o->lv);
+    glUniform4fv(v->diffuse, 1, m->diffuse);
+    glUniform4fv(v->ambient, 1, o->ambient);
+    glUniform4fv(v->lightdir, 3, o->lightdir[0]);
+    glUniform4fv(v->lightcol, 3, o->lightcol[0]);
+    glUniform4fv(v->uvoff, 1, m->uvoff);
+    glUniform4fv(v->sprite, 1, o->sprite);
+    glUniform4fv(v->uv, 4, o->uv[0]);
+    glUniform4fv(v->vu, 2, m->vu);
+    glUniform1f(v->aref, ref / 128.0f);
+    glUniform4f(v->scale, textured ? 1.0f / 128.0f : 1.0f / 255.0f,
+                textured && !surface ? 255.0f / (128.0f * 128.0f) : 1.0f / 128.0f, surface ? 1.0f : 0.0f,
+                surface ? -1.0f : 1.0f);
+    if (v->wave >= 0 && v->waves != nw_vu21_waves) {
+        glUniform4fv(v->wave, 32, nw_vu21_wave[0]);
+        v->waves = nw_vu21_waves;
+    }
+}
+
+void nw_vu_waves(const float waves[32][4])
+{
+    if (memcmp(nw_vu21_wave, waves, sizeof(nw_vu21_wave)) != 0) {
+        memcpy(nw_vu21_wave, waves, sizeof(nw_vu21_wave));
+        nw_vu21_waves++;
+    }
+}
+
+void nw_vu_alpha_writes(bool on)
+{
+    nw_vu_alpha = on;
+}
+
+void nw_vu_filter(NwTexFilter filter)
+{
+    nw_vu_filter_mode = filter;
+}
+
+/* The palette applied, and the alpha of a texture without one (TCC 0) at 1.0. */
+void nw_vu_texture(NwVuTexture *tex, const NwTex *t)
+{
+    *tex = (NwVuTexture){ .tcc = t->tcc };
+    if (!t->nlevels) {
+        return;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glGenTextures(1, &tex->index);
+    glBindTexture(GL_TEXTURE_2D, tex->index);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)t->nlevels - 1);
+    uint8_t *rgba = SDL_malloc((size_t)t->levels[0].width * t->levels[0].height * 4);
+    for (uint32_t l = 0; rgba && l < t->nlevels; l++) {
+        const NwTexLevel *level = &t->levels[l];
+        size_t n = (size_t)level->width * level->height;
+        for (size_t i = 0; i < n; i++) {
+            memcpy(rgba + i * 4, t->ncolours ? t->clut[level->texels[i]] : level->texels + i * 4, 4);
+            if (!t->tcc) {
+                rgba[i * 4 + 3] = 0x80;
+            }
+        }
+        glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, (GLsizei)level->width, (GLsizei)level->height, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, rgba);
+    }
+    SDL_free(rgba);
+    nw_vu_unbound();
+}
+
+void nw_vu_texture_free(NwVuTexture *tex)
+{
+    glDeleteTextures(1, &tex->index);
+    tex->index = 0;
+    nw_vu_unbound();
+}
+
+void nw_vu_attribs(void)
+{
+    const GLsizei stride = sizeof(NwVifVertex);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, (const void *)offsetof(NwVifVertex, pos));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_SHORT, GL_FALSE, stride, (const void *)offsetof(NwVifVertex, tex));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, (const void *)offsetof(NwVifVertex, col));
+}
+
+void nw_vu_sprite_attribs(void)
+{
+    const GLsizei stride = sizeof(NwVuSpriteVertex);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, (const void *)offsetof(NwVuSpriteVertex, pos));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, (const void *)offsetof(NwVuSpriteVertex, tex));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, (const void *)offsetof(NwVuSpriteVertex, col));
+}
+
+/* What the backend asks for and this renderer does not draw yet. */
+NwVuProgram nw_vu_skin_program(const char *package)
+{
+    (void)package;
+    return NW_VU_PROGRAMS;
+}
+NwVuProgram nw_vu_particle_program(const NwVuTexture *texture, const NwMtlState *state)
+{
+    (void)texture;
+    (void)state;
+    return NW_VU_PTL_GENERAL;
+}
+bool nw_vu_texture_rgba(NwVuTexture *tex, const NwTex *t)
+{
+    (void)tex;
+    (void)t;
+    return false;
+}
+void nw_vu_skin(NwVuProgram program, uint32_t joints, uint32_t weights, uint32_t nweights)
+{
+    (void)program;
+    (void)joints;
+    (void)weights;
+    (void)nweights;
+}
+void nw_vu_silhouette(bool skin, const float lv[16], uint32_t joints)
+{
+    (void)skin;
+    (void)lv;
+    (void)joints;
+}
+void nw_vu_ptl(NwVuProgram program, const uint32_t image[132][4])
+{
+    (void)program;
+    (void)image;
+}
+void nw_vu_ptl_attribs(size_t offset)
+{
+    (void)offset;
+}
+void nw_vu_gem(NwVuProgram program, const NwVuGem *g)
+{
+    (void)program;
+    (void)g;
+}
+void nw_vu_skin_attribs(void) {}
+void nw_vu_texels(NwVuTexels *t, NwVuTexelUnit unit, const float *data, uint32_t count, bool stream)
+{
+    (void)t;
+    (void)unit;
+    (void)data;
+    (void)count;
+    (void)stream;
+}
+void nw_vu_texels_bind(const NwVuTexels *t, NwVuTexelUnit unit)
+{
+    (void)t;
+    (void)unit;
+}
+void nw_vu_texels_free(NwVuTexels *t)
+{
+    (void)t;
+}
+void nw_vu_texel_limit(int texels)
+{
+    (void)texels;
+}

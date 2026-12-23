@@ -73,6 +73,7 @@ typedef struct NwVuTexture {
     unsigned int rgba; /* particle-only RGBA8UI cache: GS bytes with the palette already applied */
     uint8_t alpha_min, alpha_max; /* conservative bounds across the particle texture's mip levels */
     bool power_of_two;
+    uint8_t sampler; /* GL 2.1: the filter and wrap its GL texture has, 0 none yet */
 } NwVuTexture;
 
 /* Read in place of the texture or its alpha; clear: 0 none, 1 NuLightFogClear's, 2 a spot light's, then its two Z. */
@@ -118,6 +119,9 @@ void nw_vu_texel_limit(int texels);
 bool nw_vu_init(void);
 void nw_vu_shutdown(void);
 NwVuProgram nw_vu_program(const char *package);
+#ifdef NW_GL21
+bool nw_vu21_draws(NwVuProgram program);
+#endif
 /* MSCAL 0x302: skin in tri, skinxuv in xformuv, sknglass in glass; NW_VU_PROGRAMS for the other packages. */
 NwVuProgram nw_vu_skin_program(const char *package);
 /* Palette and weights on texture units 3 and 4, the geom's deltas on unit 5. */
