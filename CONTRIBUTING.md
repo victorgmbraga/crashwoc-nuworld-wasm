@@ -26,8 +26,9 @@ One issue, one pull request. Problems with the decompilation itself belong in
 
 - Clang, CMake 3.25+, Ninja and Python 3.11+
 - Windows: an [MSYS2](https://www.msys2.org) CLANG64 shell
-- Linux: the X11, Wayland and audio packages that the `linux` job of [build.yml](.github/workflows/build.yml)
-  installs
+- Linux: the X11, Wayland and audio packages. On Ubuntu 22.04: `libx11-dev libxext-dev libxrandr-dev libxcursor-dev
+  libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev
+  libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libibus-1.0-dev`
 
 **Build**
 
@@ -97,7 +98,7 @@ python -m unittest discover -s tests
 python tools/deny_gamedata.py
 ```
 
-CI runs the same checks, plus the Windows and Linux builds, sanitizers, fuzzers and the
+CI runs the same checks, plus the web build, sanitizers, fuzzers and the
 [PS2 check](#nw-macros) of the port patches.
 
 ## Pull requests
