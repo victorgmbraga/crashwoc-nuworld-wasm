@@ -121,6 +121,15 @@ void nw_vu_shutdown(void);
 NwVuProgram nw_vu_program(const char *package);
 #ifdef NW_GL21
 bool nw_vu21_draws(NwVuProgram program);
+/* A posed skin's vertex: x, y, z, the normal's x; u, v, the normal's y, z, all x4096 as a mesh's. */
+typedef struct NwVu21SkinVertex {
+    float pos[4], tex[4];
+} NwVu21SkinVertex;
+struct NwVifSkin;
+void nw_vu21_pose(NwVu21SkinVertex *out, const struct NwVifSkin *s, const float (*joints)[16], const float *weights,
+                  uint32_t nweights);
+/* Into the array buffer that is bound, from the byte offset on. */
+void nw_vu21_skin_attribs(size_t offset);
 #endif
 /* MSCAL 0x302: skin in tri, skinxuv in xformuv, sknglass in glass; NW_VU_PROGRAMS for the other packages. */
 NwVuProgram nw_vu_skin_program(const char *package);

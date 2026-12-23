@@ -75,6 +75,10 @@ static struct {
     uint32_t nsil;
     NwGpuJob *live;     /* the uploads whose objects are not freed yet, for a new context */
     uint32_t nlive, livecap;
+    uint32_t *pose;     /* GL 2.1: per command, its skin's first vertex in pose_vbo; UINT32_MAX none */
+    uint32_t posecap, posevcap;
+    NwVu21SkinVertex *posed;
+    GLuint pose_vbo;
     int front_reads; /* frames the front buffer is still copied for; -1: always */
 } nw_be;
 
@@ -1515,6 +1519,13 @@ static void nw_be_skin(const NwPacket *p, const NwCmd *c)
     NwVuMaterial m = nw_be_material(p, c, false);
     NwMtlPass pass[2];
     glBindVertexArray(s->vao);
+#ifdef NW_GL21
+    if (!nw_vu21_draws(program) || nw_be.pose[c - p->cmds] == UINT32_MAX) {
+        return;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, nw_be.pose_vbo);
+    nw_vu21_skin_attribs((size_t)nw_be.pose[c - p->cmds] * sizeof(NwVu21SkinVertex));
+#endif
     uint32_t n = nw_vu_use(program, &o, &m, pass);
     nw_vu_skin(program, c->first, c->weights, s->deltas.tex ? c->nweights : 0);
     if (s->deltas.tex) {
@@ -1566,6 +1577,62 @@ static void nw_be_sprites(const NwPacket *p, const NwCmd *c)
     nw_be_passes(s->sprites.facey ? NW_VU_FACEY : NW_VU_FACEON, &o, &m, (GLsizei)(s->sprites.count * 6), NULL);
 }
 
+#ifdef NW_GL21
+static uint64_t nw_be_pose_ns;
+static uint32_t nw_be_pose_verts;
+
+/* Every skin of the packet, posed into one buffer before the first draw. */
+static void nw_be_poses(const NwPacket *p)
+{
+    uint64_t t0 = SDL_GetTicksNS();
+    uint32_t n = 0;
+    if (p->ncmds > nw_be.posecap) {
+        uint32_t *pose = SDL_realloc(nw_be.pose, p->cmdcap * sizeof(*pose));
+        if (!pose) {
+            return;
+        }
+        nw_be.pose = pose;
+        nw_be.posecap = p->cmdcap;
+    }
+    for (uint32_t i = 0; i < p->ncmds; i++) {
+        const NwCmd *c = &p->cmds[i];
+        const NwGpuSkin *s = c->op == NW_CMD_SKIN ? c->skin : NULL;
+        nw_be.pose[i] = UINT32_MAX;
+        if (s && s->vao && c->first + c->count <= p->njoints && s->skin.maxjoint < c->count &&
+            c->weights + c->nweights <= p->nweights) {
+            nw_be.pose[i] = n;
+            n += s->skin.nverts;
+        }
+    }
+    if (!n) {
+        return;
+    }
+    if (n > nw_be.posevcap) {
+        NwVu21SkinVertex *posed = SDL_realloc(nw_be.posed, (size_t)n * 5 / 4 * sizeof(*posed));
+        if (!posed) {
+            memset(nw_be.pose, 0xFF, p->ncmds * sizeof(*nw_be.pose));
+            return;
+        }
+        nw_be.posed = posed;
+        nw_be.posevcap = n * 5 / 4;
+    }
+    for (uint32_t i = 0; i < p->ncmds; i++) {
+        const NwCmd *c = &p->cmds[i];
+        if (nw_be.pose[i] != UINT32_MAX) {
+            nw_vu21_pose(nw_be.posed + nw_be.pose[i], &c->skin->skin, (const float (*)[16])(p->joints + c->first),
+                         p->weights + c->weights, c->skin->skin.ndeltas ? c->nweights : 0);
+        }
+    }
+    if (!nw_be.pose_vbo) {
+        glGenBuffers(1, &nw_be.pose_vbo);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, nw_be.pose_vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)n * (GLsizeiptr)sizeof(*nw_be.posed), nw_be.posed, GL_STREAM_DRAW);
+    nw_be_pose_ns += SDL_GetTicksNS() - t0;
+    nw_be_pose_verts += n;
+}
+#endif
+
 /* Runs once into GS memory, which keeps what it drew; the front buffer is the back buffer as it ends. */
 static void nw_be_run(const NwPacket *p, NwBeSurf *back)
 {
@@ -1586,7 +1653,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     nw_crash_phase("upload the frame's rects, verts, particles and palettes", 0, 0);
     nw_be_rects(p);
     nw_be_verts(p);
-#ifndef NW_GL21
+#ifdef NW_GL21
+    nw_be_poses(p);
+#else
     nw_be_ptls(p);
     nw_be_pool(p);
 #endif
@@ -1813,9 +1882,12 @@ static void nw_be_perf(const NwPacket *p, uint64_t entered)
         since = now;
     } else if (now - since >= 5 * SDL_NS_PER_SECOND) {
         double s = (double)(now - since) / 1e9;
-        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds\n",
+        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds  pose %.2f ms %u verts\n",
                 frames / s, made / s, 100.0 * steps / (60.0 * s), (double)own / 1e6 / frames, (double)gpu / 1e6 / frames, (double)worst / 1e6, late,
-                packets ? cmds / packets : 0);
+                packets ? cmds / packets : 0, (double)nw_be_pose_ns / 1e6 / SDL_max(packets, 1),
+                nw_be_pose_verts / SDL_max(packets, 1));
+        nw_be_pose_ns = 0;
+        nw_be_pose_verts = 0;
         fflush(out);
         since = now;
         own = gpu = worst = 0;
