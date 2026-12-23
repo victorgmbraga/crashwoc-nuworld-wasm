@@ -1,4 +1,4 @@
-/* Needs a current GL 3.3 context. */
+/* Needs a current GL context (src/gfx/gl.h). */
 #ifndef NUWORLD_GFX_VU_H
 #define NUWORLD_GFX_VU_H
 
@@ -95,6 +95,26 @@ typedef struct NwVuMaterial {
     const NwVuTexture *dst;
 } NwVuMaterial;
 
+/* Floats the vertex programs read by index: a texture buffer, or a 2D texture where the driver's buffers are small. */
+typedef enum NwVuTexelUnit {
+    NW_VU_POOL = 3, /* joint palettes, a matrix as its four rows */
+    NW_VU_WEIGHTS,  /* blend-shape weights, one float a texel, the others four */
+    NW_VU_DELTAS,
+} NwVuTexelUnit;
+
+typedef struct NwVuTexels {
+    unsigned int buffer, tex;
+    int rows; /* in a browser: the texture's */
+} NwVuTexels;
+
+/* Leaves them bound to their unit. */
+void nw_vu_texels(NwVuTexels *t, NwVuTexelUnit unit, const float *data, uint32_t count, bool stream);
+void nw_vu_texels_bind(const NwVuTexels *t, NwVuTexelUnit unit);
+void nw_vu_texels_free(NwVuTexels *t);
+/* Before nw_vu_init: treats the driver's texture buffers as no larger than this many texels; 0: as they are. */
+void nw_vu_texel_limit(int texels);
+
+/* Also in a new context, whose old programs went with the lost one. */
 bool nw_vu_init(void);
 void nw_vu_shutdown(void);
 NwVuProgram nw_vu_program(const char *package);

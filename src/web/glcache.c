@@ -33,6 +33,12 @@ void nw_glc_forget(void)
     nw_glc.current = NULL;
 }
 
+void nw_glc_reset(void)
+{
+    memset(nw_glc_programs, 0, sizeof(nw_glc_programs));
+    nw_glc_forget();
+}
+
 void nw_glc_enable(GLenum cap, GLboolean on)
 {
     static const GLenum known[SDL_arraysize(nw_glc.caps)] = { GL_BLEND, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_STENCIL_TEST };

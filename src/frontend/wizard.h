@@ -19,6 +19,9 @@ typedef struct NwWizard NwWizard;
 /* root's import/ folder must already exist. */
 NwWizard *nw_wizard_create(SDL_Window *window, const char *root);
 
+/* In a new context after the old one was lost: loads its picture again. */
+void nw_wizard_restore(NwWizard *w);
+
 /* Needs the GL context still current. */
 void nw_wizard_destroy(NwWizard *w);
 

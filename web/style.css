@@ -48,6 +48,9 @@ a { color: var(--accent); }
 #bar-top { position: absolute; z-index: 4; top: env(safe-area-inset-top); left: 50%; transform: translateX(-50%); display: flex; gap: .5rem; align-items: center; background: #1b1410d9; padding: .4rem .75rem; border-radius: 0 0 10px 10px; transition: opacity .25s; }
 #bar-top label { display: flex; align-items: center; gap: .4rem; }
 #stage.idle #bar-top:not(:focus-within) { opacity: 0; pointer-events: none; }
+/* What #lost says may need the bar's Close game. */
+#stage:has(#lost:not([hidden])) { cursor: default; }
+#stage:has(#lost:not([hidden])) #bar-top { opacity: 1 !important; pointer-events: auto !important; }
 #touch { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 #touch > * { position: absolute; pointer-events: auto; touch-action: none; display: grid; place-content: center; border-radius: 50%; background: #ffffff22; border: 2px solid #ffffff55; color: #fff; font-weight: 700; }
 #touch > .on { background: #ffffff66; }
