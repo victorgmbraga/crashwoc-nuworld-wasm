@@ -62,7 +62,7 @@ function damage(copy, names) {
 test.describe('damaged disc image', () => {
   test.use({ profile: 'damaged' });
 
-  test('names every damaged file, imported or not', async ({ page, server }, info) => {
+  test('names every damaged file, and plays it only when the player says so', async ({ page, server }, info) => {
     await page.addInitScript(() => { delete globalThis.showOpenFilePicker; });
     const copy = info.outputPath('damaged.iso');
     try {
@@ -71,15 +71,34 @@ test.describe('damaged disc image', () => {
       await ready(page);
       for (const button of ['#import', '#link']) {
         await choose(page, button, copy);
-        await expect(page.locator('#message')).toBeVisible({ timeout: 120000 });
-        const lines = (await page.locator('#message').textContent()).split('\n');
+        await expect(page.locator('#damage')).toBeVisible({ timeout: 120000 });
+        const lines = (await page.locator('#damage-text').textContent()).split('\n');
         expect(lines[0]).toMatch(/^2 /);
         expect(lines.slice(2, 4)).toEqual(['LEVELS/A/CASTLE/CASTLE.GSC', 'SFX.DAT']);
+        await page.click('#damage-no');
+        await expect(page.locator('#damage')).toBeHidden();
+        await expect(page.locator('#import')).toBeEnabled();
         await expect(page.locator('#play')).toBeDisabled();
         expect((await stored(page)).total).toBeLessThan(1 << 20);
         await page.reload();
         await ready(page);
       }
+      for (const button of ['#link', '#import']) {
+        await choose(page, button, copy);
+        await expect(page.locator('#damage')).toBeVisible({ timeout: 120000 });
+        await page.click('#damage-use');
+        await good(page);
+        await expect(page.locator('#damaged')).toContainText('LEVELS/A/CASTLE/CASTLE.GSC, SFX.DAT');
+        await expect(page.locator('#play')).toBeEnabled();
+      }
+      expect((await stored(page)).total).toBeGreaterThan(100 << 20);
+      await page.reload();
+      await ready(page);
+      await expect(page.locator('#damaged')).toBeVisible();
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.click('#data summary');
+      await page.click('#remove');
+      await expect(page.locator('#damaged')).toBeHidden();
     } finally {
       rmSync(copy, { force: true });
     }

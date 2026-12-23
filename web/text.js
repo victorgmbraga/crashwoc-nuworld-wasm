@@ -35,6 +35,11 @@ export const t = {
   memory: 'The device ran out of memory.',
   damaged: (n) => n === 1 ? 'One file of this disc image is damaged or was modified:' : `${n} files of this disc image are damaged or were modified:`,
   damagedHelp: 'The version of the game is right, but this copy is not. Copy the image again from where it came, or dump your disc again.',
+  damagedAsk: 'You can play it all the same. Levels that need these files may stop the game, look wrong or lack sounds; what was not saved is lost then. ' +
+    'It is better to copy the image again from where it came, or to dump your disc again.',
+  damagedUse: 'Use it anyway',
+  damagedNote: (names) => `This copy of the disc has damaged files, so some levels may stop the game: ${names.join(', ')}.`,
+  damagedStop: 'This copy of the disc has damaged files, which may be the reason. Other levels may still work.',
 };
 
 export function translate(root) {

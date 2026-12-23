@@ -17,6 +17,10 @@ void nw_extract_in_place(bool on);
 /* The next extractions pack the files (vfs/store.h): about a fifth smaller, read as before. */
 void nw_extract_packed(bool on);
 
+/* The next extractions keep files whose contents are wrong, with a warning in the log. A wrong ELF, name or size is
+ * refused all the same. */
+void nw_extract_damaged(bool on);
+
 /* An existing disc/ is only replaced on success, unless in place; a failure leaves no disc.partial/. */
 const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
                                   NwProgressFn progress, void *user);

@@ -19,6 +19,9 @@ p { margin: .4rem 0; }
 .dim { color: var(--dim); font-size: .9rem; }
 section, details, #message { background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
 #message { border-color: var(--bad); white-space: pre-line; overflow-wrap: anywhere; }
+#damage { border-color: var(--bad); }
+#damage-text { white-space: pre-line; overflow-wrap: anywhere; }
+#damaged { color: var(--bad); }
 #message.good { border-color: #5fbf6a; }
 summary { cursor: pointer; font-weight: 600; }
 button { font: inherit; color: var(--text); background: #3a2c23; border: 1px solid var(--edge); border-radius: 8px; padding: .5rem .9rem; cursor: pointer; }
