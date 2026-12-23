@@ -206,6 +206,8 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glUniform3i, (GLint location, GLint v0, GLint v1, GLint v2)) \
     X(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3)) \
     X(void, glDrawElements, (GLenum mode, GLsizei count, GLenum type, const void *indices)) \
+    X(void, glDrawRangeElements, (GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, \
+                                  const void *indices)) \
     X(void, glDrawArrays, (GLenum mode, GLint first, GLsizei count)) \
     X(void, glDrawArraysInstanced, (GLenum mode, GLint first, GLsizei count, GLsizei instances)) \
     X(void, glVertexAttribDivisor, (GLuint index, GLuint divisor)) \
@@ -300,6 +302,7 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glUniform3i nw_glUniform3i
 #define glUniform4f nw_glUniform4f
 #define glDrawElements nw_glDrawElements
+#define glDrawRangeElements nw_glDrawRangeElements
 #define glDrawArrays nw_glDrawArrays
 #define glDrawArraysInstanced nw_glDrawArraysInstanced
 #define glVertexAttribDivisor nw_glVertexAttribDivisor

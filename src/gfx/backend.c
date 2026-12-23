@@ -1,4 +1,7 @@
 #include "gfx/backend.h"
+#ifdef NW_GL21
+#include "gfx/batch21.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -234,6 +237,9 @@ static bool nw_be_init(void)
 #if defined(__EMSCRIPTEN__) || defined(NW_GL21)
     nw_glc_reset();
 #endif
+#ifdef NW_GL21
+    nw_batches_reset();
+#endif
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &nw_be.max_tex);
     glGetIntegerv(GL_MAX_SAMPLES, &nw_be.max_samples);
     return nw_vu_init() && nw_be_present_init();
@@ -462,12 +468,15 @@ static void nw_be_live_remove(uint32_t live)
     }
 }
 
+static uint64_t nw_be_serial;
+
 static void nw_be_upload(const NwGpuJob *job)
 {
     NwGpuMesh *m = job->obj;
     NwGpuTex *t = job->obj;
     switch (job->op) {
     case NW_GPU_UPLOAD_MESH:
+        m->serial = ++nw_be_serial;
         glGenVertexArrays(1, &m->vao);
         glBindVertexArray(m->vao);
         glGenBuffers(1, &m->vbo);
@@ -483,6 +492,7 @@ static void nw_be_upload(const NwGpuJob *job)
         nw_vu_texture(&t->gl, &t->tex);
         break;
     case NW_GPU_UPLOAD_SPRITES:
+        ((NwGpuSprites *)job->obj)->serial = ++nw_be_serial;
         nw_be_sprites_upload(job->obj);
         break;
     case NW_GPU_UPLOAD_SKIN:
@@ -1578,6 +1588,41 @@ static void nw_be_sprites(const NwPacket *p, const NwCmd *c)
 }
 
 #ifdef NW_GL21
+static uint64_t nw_be_batch_ns, nw_be_batch_verts;
+static uint32_t nw_be_batch_n;
+
+static void nw_be_batches(const NwPacket *p)
+{
+    uint64_t t0 = SDL_GetTicksNS();
+    uint32_t batches, draws, verts;
+    nw_batches_build(p);
+    nw_batches_stats(&batches, &draws, &verts);
+    nw_be_batch_ns += SDL_GetTicksNS() - t0;
+    nw_be_batch_n += batches + p->ncmds - draws;
+    nw_be_batch_verts += verts;
+}
+
+/* c, its first command, stands for all of them. */
+static void nw_be_batch(const NwPacket *p, const NwCmd *c, const NwBatch *b)
+{
+    static const float identity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+    NwVuObject o;
+    float screen[16];
+    if (!b->nidx) {
+        return;
+    }
+    nw_be_screen(&p->views[c->view], nw_be.width, nw_be.height, screen);
+    nw_vu1init(&o, identity, screen);
+    NwVuMaterial m = nw_be_material(p, c, c->op == NW_CMD_DRAW && c->mesh->mesh.uvrow);
+    const void *first = nw_batch_bind(b);
+    NwMtlPass pass[2];
+    uint32_t n = nw_vu_use(NW_VU_TRICU, &o, &m, pass);
+    for (uint32_t k = 0; k < n; k++) {
+        nw_vu_pass(NW_VU_TRICU, &m, &pass[k]);
+        glDrawRangeElements(GL_TRIANGLES, 0, b->nverts - 1, (GLsizei)b->nidx, GL_UNSIGNED_SHORT, first);
+    }
+}
+
 static uint64_t nw_be_pose_ns;
 static uint32_t nw_be_pose_verts;
 
@@ -1655,6 +1700,7 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     nw_be_verts(p);
 #ifdef NW_GL21
     nw_be_poses(p);
+    nw_be_batches(p);
 #else
     nw_be_ptls(p);
     nw_be_pool(p);
@@ -1682,6 +1728,15 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
         const NwCmd *c = &p->cmds[i];
         nw_crash_phase(c->op <= NW_CMD_WAVES ? nw_be_cmd_names[c->op] : "command", i, p->ncmds);
         nw_be_gems_flush(p, c);
+#ifdef NW_GL21
+        const NwBatch *batch = nw_batch_of(i);
+        if (batch) {
+            if (batch->first == i) {
+                nw_be_batch(p, c, batch);
+            }
+            continue;
+        }
+#endif
         switch (c->op) {
         case NW_CMD_DRAW:
         case NW_CMD_DRAW_OT:
@@ -1882,10 +1937,13 @@ static void nw_be_perf(const NwPacket *p, uint64_t entered)
         since = now;
     } else if (now - since >= 5 * SDL_NS_PER_SECOND) {
         double s = (double)(now - since) / 1e9;
-        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds  pose %.2f ms %u verts\n",
+        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds  pose %.2f ms %u verts  lotes %.2f ms %u desenhos %u verts\n",
                 frames / s, made / s, 100.0 * steps / (60.0 * s), (double)own / 1e6 / frames, (double)gpu / 1e6 / frames, (double)worst / 1e6, late,
                 packets ? cmds / packets : 0, (double)nw_be_pose_ns / 1e6 / SDL_max(packets, 1),
-                nw_be_pose_verts / SDL_max(packets, 1));
+                nw_be_pose_verts / SDL_max(packets, 1), (double)nw_be_batch_ns / 1e6 / SDL_max(packets, 1),
+                nw_be_batch_n / SDL_max(packets, 1), (uint32_t)(nw_be_batch_verts / SDL_max(packets, 1)));
+        nw_be_batch_ns = nw_be_batch_verts = 0;
+        nw_be_batch_n = 0;
         nw_be_pose_ns = 0;
         nw_be_pose_verts = 0;
         fflush(out);
