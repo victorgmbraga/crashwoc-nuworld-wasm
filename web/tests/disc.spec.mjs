@@ -195,7 +195,7 @@ test.describe('disc image', () => {
     await expect(page.locator('#lost')).toBeVisible({ timeout: 30000 });
     await expect(page.locator('#lost-text')).toContainText(/moved/);
     page.once('dialog', (dialog) => dialog.accept()); // the page asks before it closes a running game
-    await page.mouse.move(300, 200);
+    await page.waitForTimeout(3000); // the bar goes away after 2.5 seconds without the mouse, but not now
     await page.click('#quit', { noWaitAfter: true });
     await expect(page.locator('#home')).toBeVisible({ timeout: 15000 });
     await ready(page);
