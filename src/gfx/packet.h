@@ -18,6 +18,7 @@ typedef struct NwGpuMesh {
     NwVifMesh mesh;
     unsigned int vao, vbo, ibo;
     uint32_t live; /* the renderer's: 1 + its place among the uploaded objects, 0 none */
+    uint64_t serial; /* the renderer's: no other upload has it */
 } NwGpuMesh;
 
 typedef struct NwGpuTex {
@@ -30,6 +31,7 @@ typedef struct NwGpuSprites {
     NwVifSprites sprites;
     unsigned int vao, vbo, ibo;
     uint32_t live;
+    uint64_t serial;
 } NwGpuSprites;
 
 typedef struct NwGpuSkin {
