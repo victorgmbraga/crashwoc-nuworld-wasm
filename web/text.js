@@ -34,6 +34,8 @@ const words = {
     noCue: 'Pick the .bin together with its .cue, or the .bin alone.',
     failed: 'Something went wrong:', stopped: 'The game stopped because of an error:', loadFailed: 'The program could not be loaded. Check the connection and reload the page.',
     memory: 'The device ran out of memory.',
+    damaged: (n) => n === 1 ? 'One file of this disc image is damaged or was modified:' : `${n} files of this disc image are damaged or were modified:`,
+    damagedHelp: 'The version of the game is right, but this copy is not. Copy the image again from where it came, or dump your disc again.',
   },
   pt: {
     setupTitle: 'Seu disco', play: 'Jogar', importDisc: 'Importar disco…', replaceDisc: 'Importar outro disco…', linkDisc: 'Jogar sem copiar…',
@@ -69,6 +71,8 @@ const words = {
     noCue: 'Escolha o .bin junto com o .cue, ou só o .bin.',
     failed: 'Algo deu errado:', stopped: 'O jogo parou por causa de um erro:', loadFailed: 'O programa não pôde ser carregado. Confira a conexão e recarregue a página.',
     memory: 'O aparelho ficou sem memória.',
+    damaged: (n) => n === 1 ? 'Um arquivo desta imagem de disco está danificado ou foi modificado:' : `${n} arquivos desta imagem de disco estão danificados ou foram modificados:`,
+    damagedHelp: 'A versão do jogo está certa, mas esta cópia não. Copie a imagem de novo de onde ela veio ou extraia seu disco outra vez.',
   },
 };
 

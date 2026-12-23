@@ -8,6 +8,8 @@
 
 #include "vfs/manifest.h"
 
+#define NW_IMPORT_ERROR (16u << 10) /* room for the name of every file of a disc */
+
 #ifdef __cplusplus
 extern "C" {
 #endif

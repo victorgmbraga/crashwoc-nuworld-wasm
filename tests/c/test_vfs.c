@@ -313,6 +313,13 @@ static void test_verify(void)
 
     t.hex[2][0] = t.hex[2][0] == '0' ? '1' : '0';
     CHECK_FAILS(nw_verify_files(&disc, &iso, &t.m, 0, NULL, NULL), "LEVELS/B/HUB/HUB.GSC: SHA-256");
+    t.hex[1][0] ^= 1;
+    last[0] = last[1] = 0;
+    CHECK_FAILS(nw_verify_files(&disc, &iso, &t.m, 0, progress_cb, last),
+                "2 damaged files (bad dump or modified files): EMPTY.BIN, LEVELS/B/HUB/HUB.GSC");
+    CHECK(last[0] == last[1] && last[1] == ELF_SIZE + GSC_SIZE + strlen(pal_cnf)); /* the files after them too */
+    uint64_t stop = GSC_SIZE;
+    CHECK_FAILS(nw_verify_files(&disc, &iso, &t.m, 0, cancel_cb, &stop), "cancelled");
     manifest_build(&t);
     t.entries[0].size++;
     CHECK_FAILS(nw_verify_files(&disc, &iso, &t.m, 0, NULL, NULL), "DUMMY.DAT is 3000 bytes, expected 3001");
@@ -485,11 +492,25 @@ static void test_import(void)
     CHECK_FAILS(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL), "LEVELS/B/HUB/HUB.GSC: SHA-256");
     CHECK(!exists(AT("disc.partial")));
     CHECK(exists(AT("disc/OLD.TXT")));
+    t.hex[1][0] ^= 1;
+    for (int packed = 0; packed < 2; packed++) {
+        last[0] = last[1] = 0;
+        nw_extract_packed(packed);
+        CHECK_FAILS(nw_extract_disc(&disc, &iso, t.known, root, progress_cb, last),
+                    "2 damaged files (bad dump or modified files): EMPTY.BIN, LEVELS/B/HUB/HUB.GSC");
+        CHECK(last[0] == last[1] && last[1] == ELF_SIZE + GSC_SIZE + strlen(pal_cnf));
+        CHECK(!exists(AT("disc.partial")) && exists(AT("disc/OLD.TXT")));
+    }
+    nw_extract_packed(false);
 
     manifest_build(&t);
     CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL));
     CHECK(!exists(AT("disc/OLD.TXT")) && !exists(AT("disc.old")) && !exists(AT("disc.partial")));
     CHECK(nw_extract_verify(root, &t.m, NULL, NULL));
+    t.hex[1][0] ^= 1;
+    t.hex[2][0] ^= 1;
+    CHECK_FAILS(nw_extract_verify(root, &t.m, NULL, NULL), "2 damaged files");
+    manifest_build(&t);
 
     uint64_t limit = 0;
     SDL_SaveFile(AT("disc/OLD.TXT"), "old", 3);

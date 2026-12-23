@@ -60,12 +60,18 @@ async function run(args, { canvas, onprogress, onstate, picked } = {}) {
   const exited = new Promise((resolve) => { done = resolve; });
   const end = (code, why) => done({ code, error: why || errors.at(-1) || '' });
   const instance = { module: null, exited };
+  let last;
+  const printed = new Promise((resolve) => { last = resolve; }); // nw_js_last_line
   const promise = createNuWorld({
     canvas,
     arguments: args,
-    nuworld: { files: picked || [], onprogress, onstate },
+    nuworld: { files: picked || [], onprogress, onstate, printed },
     print: (line) => console.log(line),
     printErr: (line) => {
+      if (line === '\x04') {
+        last();
+        return;
+      }
       console.warn(line);
       const own = /^(?:CrashWOC: NuWorld|\[[\d:.]+\] .*? ERROR): (.*)/s.exec(line);
       if (own) {
@@ -139,7 +145,13 @@ function imageOf(picked) {
   return cue || picked.find((f) => /\.(iso|bin|img)$/i.test(f.name)) || picked[0];
 }
 
-// Work on a disc image with its bar and its Cancel button. false: cancelled.
+// The files that the program's error calls damaged (nw_damage_end).
+function damagedIn(error) {
+  const [, one, all] = /^\w+ failed: (?:(\S+): SHA-256 |\d+ damaged files \(.*?\): (.*))/.exec(error) || [];
+  return one ? [one] : all ? all.trim().split(', ') : [];
+}
+
+// Work on a disc image with its bar and its Cancel button. false: cancelled, or damaged, and the page says so.
 async function withBar(title, args, picked) {
   let cancelled = false;
   $('doing').textContent = title;
@@ -159,7 +171,12 @@ async function withBar(title, args, picked) {
     });
     const { code, error } = await exited;
     if (code !== 0 && !cancelled) {
-      throw new Error(error);
+      const damaged = damagedIn(error);
+      if (!damaged.length) {
+        throw new Error(error);
+      }
+      say(`${t.damaged(damaged.length)}\n\n${damaged.join('\n')}\n\n${t.damagedHelp}`);
+      return false;
     }
     if (cancelled) {
       say(t.cancelled);

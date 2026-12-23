@@ -25,4 +25,18 @@ bool nw_verify_files(NwDisc *disc, const NwIso *iso, const NwManifest *m, unsign
 
 bool nw_verify_digest(const NwManifestEntry *e, const uint8_t digest[NW_SHA256_SIZE]);
 
+/* The files whose contents are wrong, so that a check goes on past the first and names them all. Starts zeroed. */
+typedef struct NwDamage {
+    size_t count;
+    char *names; /* "A, B, C" */
+    char *first; /* nw_verify_digest's error for A */
+} NwDamage;
+
+/* nw_verify_digest, but damage is only noted. False only without memory. */
+bool nw_damage_check(NwDamage *d, const NwManifestEntry *e, const uint8_t digest[NW_SHA256_SIZE]);
+
+/* Frees d. False if ok is, with the error as it was, or with damage, which becomes the error: in one line, since the
+ * web page reads it (web/app.js). */
+bool nw_damage_end(NwDamage *d, bool ok);
+
 #endif

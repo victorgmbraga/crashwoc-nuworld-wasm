@@ -1784,7 +1784,7 @@ static int nw_setup(const char *data_dir, int max_frames, NwPlatform *window)
 }
 #endif
 
-int main(int argc, char *argv[])
+static int nw_main(int argc, char *argv[])
 {
     int max_frames = 0; /* 0 = run until the window is closed */
     const char *import = NULL, *image = NULL, *import_save = NULL, *data_dir = NULL, *scene = NULL, *scene_check = NULL;
@@ -2047,4 +2047,13 @@ int main(int argc, char *argv[])
     fprintf(stderr, NW_APP_NAME ": built without the decomp (NUWORLD_DECOMP=OFF)\n");
     return 2;
 #endif
+}
+
+int main(int argc, char *argv[])
+{
+    int code = nw_main(argc, argv);
+#ifdef __EMSCRIPTEN__
+    nw_web_exit(code); /* a plain return may reach the page before the last lines printed */
+#endif
+    return code;
 }

@@ -15,7 +15,7 @@ struct NwImport {
     SDL_AtomicInt cancel;
     uint64_t done; /* under lock */
     uint64_t total;
-    char error[512];
+    char error[NW_IMPORT_ERROR];
 };
 
 static bool nw_import_ext(const char *name, const char *ext)

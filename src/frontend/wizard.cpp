@@ -44,7 +44,7 @@ struct NwWizard {
     NwImageList list;
     Uint64 scanned;  /* SDL_GetTicks of the last scan, 0 = never */
     char notice[512];
-    char error[512];
+    char error[NW_IMPORT_ERROR];
     GLuint shot; /* 0 = not loaded */
     int shot_w, shot_h;
     bool zoom;
