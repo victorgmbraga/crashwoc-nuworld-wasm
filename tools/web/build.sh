@@ -13,6 +13,7 @@ EMSDK="$PWD/.web-toolchain/emsdk"
 NODE=$(echo "$EMSDK"/node/*/bin) # runs the tests
 PATH="$PWD/.web-toolchain/venv/bin:$EMSDK/upstream/emscripten:$NODE:$PATH"
 export PATH EMSDK
-cmake --preset "web-$config"
+# Named outright: Python3_ROOT_DIR, which setup-python sets on GitHub, wins over PATH.
+cmake --preset "web-$config" -DPython3_EXECUTABLE="$PWD/.web-toolchain/venv/bin/python"
 [ $# -gt 0 ] || set -- nuworld_web
 cmake --build --preset "web-$config" --target "$@"
