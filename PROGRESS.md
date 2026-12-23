@@ -1,6 +1,6 @@
 # Progress of the web port
 
-State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `main`; the site is not hosted anywhere. This fork's CI does not build the Windows and Linux versions.
+State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `main`; GitHub Pages serves the site from it. This fork's CI does not build the Windows and Linux versions.
 
 ## Milestones
 - [x] M0 audit, desktop baseline (87 of 87 tests)

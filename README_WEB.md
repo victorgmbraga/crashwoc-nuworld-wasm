@@ -77,6 +77,9 @@ tools/web/picture_diff.py desktop web-pictures
 
 ## Hosting
 
+[web.yml](.github/workflows/web.yml) puts every push to `main` that passes its tests on GitHub Pages:
+<https://victorgmbraga.github.io/crashwoc-nuworld-wasm/>. The site is the program alone, without game data.
+
 Copy `build/web-release/web/` to any static host. Two things matter:
 
 **HTTPS** (or `localhost`): browsers give threads, storage and service workers to secure pages only.

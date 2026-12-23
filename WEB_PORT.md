@@ -115,6 +115,6 @@ where the browser has them, the file's handle (IndexedDB).
 | `src/web/` | page and browser bindings, GL cache, prototype adapters, stubs of the desktop-only parts |
 | `web/`, `web/tests/` | the page; its Playwright tests |
 | `tools/web/` | setup, build, packaging, local server, comparison of states and pictures |
-| `.github/workflows/web.yml` | builds and tests; publishes nothing |
+| `.github/workflows/web.yml` | builds and tests; on `main`, publishes the page on GitHub Pages |
 
 Desktop only, left out: updater, Discord presence, native dialogs, Crashpad, preview image downloads.

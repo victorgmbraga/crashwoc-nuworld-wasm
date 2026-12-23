@@ -3,16 +3,42 @@
 import argparse
 import hashlib
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+
+import package  # noqa: E402
+
+NOTICES_HEAD = """\
+CrashWOC: NuWorld is licensed under the GNU General Public License v3.0 (LICENSE.txt).
+Parts of its SPU2 emulation (the interpolation table, the reverb filter) follow PCSX2
+(https://pcsx2.net, GPL-3.0-or-later).
+
+The web version includes the following third-party software and assets.
+"""
+# From Emscripten's folder: what it links into the program.
+EMSCRIPTEN = [
+    ("Emscripten", "MIT License or University of Illinois/NCSA License", "https://emscripten.org", "LICENSE"),
+    ("musl", "MIT License", "https://musl.libc.org", "system/lib/libc/musl/COPYRIGHT"),
+    ("LLVM: compiler-rt, libc++", "Apache License 2.0 with LLVM Exceptions", "https://llvm.org",
+     "system/lib/compiler-rt/LICENSE.TXT"),
+]
 PAGE = ["index.html", "app.js", "files.js", "link.js", "text.js", "probe.js", "touch.js", "zip.js", "style.css", "manifest.webmanifest"]
+
+
+def notices(build, emscripten):
+    extra = [(name, None, licence, url, emscripten / file) for name, licence, url, file in EMSCRIPTEN]
+    base = [entry for entry in package.NOTICES if entry[1] != "monocypher"]  # only the updater has it
+    return package.notices(build, extra, base, NOTICES_HEAD)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--build", type=Path, required=True, help="the CMake build folder")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--emscripten", type=Path, required=True, help="Emscripten's folder, for its licences")
     ap.add_argument("--version", default="dev")
     args = ap.parse_args()
 
@@ -22,6 +48,7 @@ def main():
     files["icons/icon.svg"] = (ROOT / "assets/branding/nuworld-icon.svg").read_bytes()
     files["icons/icon-256.png"] = (ROOT / "assets/branding/nuworld-icon-256.png").read_bytes()
     files["LICENSE.txt"] = (ROOT / "LICENSE").read_bytes()
+    files["NOTICES.txt"] = notices(args.build, args.emscripten).encode()
     files["version.txt"] = args.version.encode()
 
     # The name of the offline cache: any changed file makes a new one.
