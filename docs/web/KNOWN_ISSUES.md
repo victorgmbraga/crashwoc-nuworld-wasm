@@ -30,6 +30,12 @@ desktop's native file dialogs.
 
 ## Discs
 
-A disc with damaged files is refused, with the names of all of them, as on the desktop, when it is imported and when it is played without a copy. The image these tests had is such a one: four of
+A disc with damaged files plays only when the player says so: the page names the files, asks, and keeps a note on the home
+screen. Levels that need these files may stop the game, look wrong or lack sounds. With more than 20 damaged files, a wrong
+program file, or a file missing or of another size, the disc is refused. On the command line `--allow-damaged` with
+`--import` does the same; the desktop's setup wizard still refuses such a disc.
+
+The image these tests had is such a one: four of
 its files (`LEVELS/A/WATER_R/WATER.GSC`, `WESTERN.TER`, `SNOW_B.GSC`, `SFX.DAT`) do not match USA v1.00. The tests of the
-game ran on its files copied past that check; levels water, western and snow_b stop on it, on the desktop too.
+game ran on its files copied past that check; levels water, western and snow_b stop on it, on the desktop too, and the page then
+says that the damaged files may be the reason.

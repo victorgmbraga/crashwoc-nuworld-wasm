@@ -48,6 +48,13 @@ void nw_extract_packed(bool on)
     nw_extract_pack = on;
 }
 
+static bool nw_extract_keep;
+
+void nw_extract_damaged(bool on)
+{
+    nw_extract_keep = on;
+}
+
 static bool nw_extract_progress(NwCopy *c, size_t n)
 {
     c->done += n;
@@ -59,7 +66,7 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     uint8_t digest[NW_SHA256_SIZE];
     NwSha256 sha;
     char *dest = NULL;
-    bool ok = true, write = !c->damage.count; /* after a damaged file the rest is only checked */
+    bool ok = true, write = nw_extract_keep || !c->damage.count; /* else the rest is only checked */
     if (write && SDL_asprintf(&dest, "%s%s%s", dir, e->path, c->packer ? NW_STORE_PACKED : "") < 0) {
         return false;
     }
@@ -92,6 +99,7 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
             ok = nw_extract_progress(c, n);
         }
     }
+    char *why = ok ? NULL : SDL_strdup(SDL_GetError()); /* closing sets its own */
     if (pack && !nw_pack_end(pack) && ok) {
         ok = nw_extract_fail("cannot write", dest);
     }
@@ -101,6 +109,10 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     if (ok) {
         nw_sha256_final(&sha, digest);
         ok = nw_damage_check(&c->damage, e, digest);
+    }
+    if (why) {
+        SDL_SetError("%s", why);
+        SDL_free(why);
     }
     SDL_free(dest);
     return ok;
@@ -172,7 +184,12 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
             ok = nw_extract_file(disc, nw_iso_find(iso, e->path), e, dir, &c);
         }
     }
-    ok = nw_damage_end(&c.damage, ok);
+    if (!nw_damage_end(&c.damage, ok) && ok) {
+        ok = nw_extract_keep;
+        if (ok) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "kept %s", SDL_GetError());
+        }
+    }
     ok = ok && nw_extract_stamp(dir, m, files) && (nw_extract_direct || nw_extract_swap(partial, final, old));
     if (!ok && partial) {
         char *why = SDL_strdup(SDL_GetError()); /* long with many damaged files */

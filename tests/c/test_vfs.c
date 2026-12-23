@@ -501,6 +501,19 @@ static void test_import(void)
         CHECK(last[0] == last[1] && last[1] == ELF_SIZE + GSC_SIZE + strlen(pal_cnf));
         CHECK(!exists(AT("disc.partial")) && exists(AT("disc/OLD.TXT")));
     }
+    nw_extract_damaged(true);
+    for (int packed = 0; packed < 2; packed++) {
+        nw_extract_packed(packed);
+        CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL) == &t.m);
+        CHECK(nw_extract_has_disc(root) && !exists(AT("disc.partial")) && !exists(AT("disc/OLD.TXT")));
+        CHECK_FAILS(nw_extract_verify(root, &t.m, NULL, NULL), "2 damaged files"); /* all there, and still told */
+    }
+    t.entries[2].size++;
+    CHECK(!nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL));
+    t.entries[2].size--;
+    uint64_t stop = 0;
+    CHECK_FAILS(nw_extract_disc(&disc, &iso, t.known, root, cancel_cb, &stop), "cancelled");
+    nw_extract_damaged(false);
     nw_extract_packed(false);
 
     manifest_build(&t);

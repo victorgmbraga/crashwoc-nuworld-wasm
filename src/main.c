@@ -1860,6 +1860,8 @@ static int nw_main(int argc, char *argv[])
             max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--import") == 0) {
             import = argv[++i];
+        } else if (strcmp(argv[i], "--allow-damaged") == 0) {
+            nw_extract_damaged(true);
         } else if (strcmp(argv[i], "--disc") == 0) {
             image = argv[++i];
         } else if (strcmp(argv[i], "--import-save") == 0) {

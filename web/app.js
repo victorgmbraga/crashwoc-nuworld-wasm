@@ -6,6 +6,8 @@ import { unzip, zip } from './zip.js';
 const DATA = '/opfs/nuworld';
 const STAMP = 'disc/.nuworld-disc';
 const DISC_BYTES = 400 << 20; // packed: 340 MB (USA v1.00) to 390 MB (PAL)
+const DAMAGED = 'disc-damaged'; // the names of the damaged files that the player took
+const MAX_DAMAGED = 20; // of 450 files; with more there is little left to play
 const NOT_DATA = ['disc', 'disc.partial', 'disc.old', 'import']; // what an export leaves out
 const RESTORES = /^(saves|profiles)\/|^settings\.toml$/;
 
@@ -100,6 +102,9 @@ async function refresh() {
   $('setup').hidden = disc;
   $('linked').hidden = !link;
   $('linked').textContent = link ? t.linked(link.name) : '';
+  const damaged = disc ? damagedFiles() : [];
+  $('damaged').hidden = !damaged.length;
+  $('damaged').textContent = damaged.length ? t.damagedNote(damaged) : '';
   $('play').disabled = !disc;
   $('import').disabled = false;
   $('import').textContent = disc && !link ? t.replaceDisc : t.importDisc;
@@ -151,7 +156,37 @@ function damagedIn(error) {
   return one ? [one] : all ? all.trim().split(', ') : [];
 }
 
-// Work on a disc image with its bar and its Cancel button. false: cancelled, or damaged, and the page says so.
+const damagedFiles = () => JSON.parse(localStorage.getItem(DAMAGED) || '[]');
+
+function keepDamaged(names) {
+  names.length ? localStorage.setItem(DAMAGED, JSON.stringify(names)) : localStorage.removeItem(DAMAGED);
+}
+
+// Whether the player takes a disc with these damaged files.
+async function takes(damaged) {
+  if (!damaged.length) {
+    return true;
+  }
+  const what = `${t.damaged(damaged.length)}\n\n${damaged.join('\n')}\n\n`;
+  if (damaged.length > MAX_DAMAGED) {
+    say(what + t.damagedHelp);
+    return false;
+  }
+  $('damage-text').textContent = what + t.damagedAsk;
+  $('damage').hidden = false;
+  $('damage-no').focus();
+  const taken = await new Promise((resolve) => {
+    $('damage-use').onclick = () => resolve(true);
+    $('damage-no').onclick = () => resolve(false);
+  });
+  $('damage').hidden = true;
+  if (!taken) {
+    say(t.cancelled);
+  }
+  return taken;
+}
+
+// Work on a disc image with its bar and its Cancel button. The damaged files it found, or null when cancelled.
 async function withBar(title, args, picked) {
   let cancelled = false;
   $('doing').textContent = title;
@@ -175,13 +210,12 @@ async function withBar(title, args, picked) {
       if (!damaged.length) {
         throw new Error(error);
       }
-      say(`${t.damaged(damaged.length)}\n\n${damaged.join('\n')}\n\n${t.damagedHelp}`);
-      return false;
+      return damaged;
     }
     if (cancelled) {
       say(t.cancelled);
     }
-    return !cancelled;
+    return cancelled ? null : [];
   } finally {
     $('progress').hidden = true;
   }
@@ -194,10 +228,17 @@ async function importDisc(picked) {
   if (quota - usage < DISC_BYTES && !await files('exists', { path: STAMP })) {
     throw new Error(t.noSpace(size(DISC_BYTES), size(quota - usage)));
   }
-  if (await withBar(t.importing, ['--import', `/picked/${image.name}`], picked)) {
-    await forget();
-    say(t.imported, true);
+  const args = ['--import', `/picked/${image.name}`];
+  const damaged = await withBar(t.importing, args, picked);
+  if (!damaged || !await takes(damaged)) {
+    return;
   }
+  if (damaged.length && !await withBar(t.importing, ['--allow-damaged', ...args], picked)) {
+    return;
+  }
+  await forget();
+  keepDamaged(damaged);
+  say(t.imported, true);
 }
 
 // Plays from the picked file itself: it is read whole once, to check it, and never copied.
@@ -207,10 +248,12 @@ async function linkDisc(picked, handles) {
   if (copied && !confirm(t.dropCopy)) {
     return false;
   }
-  if (!await withBar(t.checking, ['--disc', `/picked/${image.name}`, '--verify'], picked)) {
+  const damaged = await withBar(t.checking, ['--disc', `/picked/${image.name}`, '--verify'], picked);
+  if (!damaged || !await takes(damaged)) {
     return false;
   }
   await remember(image.name, picked, handles);
+  keepDamaged(damaged);
   if (copied) {
     await files('remove', { path: 'disc' });
   }
@@ -381,7 +424,7 @@ async function play(link, picked, handles) {
       location.reload();
       await new Promise(() => {});
     }
-    say(`${t.stopped}\n${error}`);
+    say(`${t.stopped}\n${error}${damagedFiles().length ? `\n\n${t.damagedStop}` : ''}`);
   } finally {
     game = globalThis.nuworld = null;
     delete document.documentElement.dataset.game;
@@ -509,6 +552,7 @@ async function start() {
   $('remove').onclick = () => confirm(t.removeSure) && exclusive(async () => {
     await forget();
     await files('remove', { path: 'disc' });
+    keepDamaged([]);
   });
 
   $('volume').oninput = (e) => game?.module?._nw_web_set_volume(Number(e.target.value));

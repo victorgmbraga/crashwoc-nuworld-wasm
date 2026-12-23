@@ -25,6 +25,14 @@
 
     <p id="message" role="alert" hidden></p>
 
+    <section id="damage" role="alertdialog" aria-labelledby="damage-text" hidden>
+      <p id="damage-text"></p>
+      <div class="row">
+        <button id="damage-use" data-t="damagedUse"></button>
+        <button id="damage-no" data-t="cancel"></button>
+      </div>
+    </section>
+
     <section id="setup" hidden>
       <h2 data-t="setupTitle"></h2>
       <p data-t="setupText"></p>
@@ -38,6 +46,7 @@
     </section>
 
     <p id="linked" class="dim" hidden></p>
+    <p id="damaged" hidden></p>
 
     <div id="actions">
       <button id="play" class="big" data-t="play" disabled></button>
