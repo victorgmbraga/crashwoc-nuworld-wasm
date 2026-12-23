@@ -489,6 +489,7 @@ static void nw_be_upload(const NwGpuJob *job)
         nw_vu_attribs();
         break;
     case NW_GPU_UPLOAD_TEX:
+        t->serial = ++nw_be_serial;
         nw_vu_texture(&t->gl, &t->tex);
         break;
     case NW_GPU_UPLOAD_SPRITES:
@@ -824,6 +825,14 @@ static void nw_be_passes(NwVuProgram program, const NwVuObject *o, const NwVuMat
     }
 }
 
+#ifdef NW_GL21
+/* The frame's fog, which retail blends over all that came before it by the Z under each pixel. */
+static struct {
+    uint32_t end, cleared; /* the command it is at; the last Z clear before, whose earlier draws count as farthest */
+    float rgba[4];         /* the farthest's */
+} nw_be_fog;
+#endif
+
 /* As the GS clears: sprites over the scissor with ZTST ALWAYS, the alpha test masking colour or Z; 0x80 alpha = 1.0. */
 static void nw_be_clear(const NwPacket *p, const NwCmd *c)
 {
@@ -834,8 +843,15 @@ static void nw_be_clear(const NwPacket *p, const NwCmd *c)
     bool rgb = c->clear.mask & 1, z = c->clear.mask & 2;
     glColorMask(rgb, rgb, rgb, rgb && nw_be.alpha);
     glDepthMask(z);
-    glClearColor(c->clear.rgba[0] / 255.0f, c->clear.rgba[1] / 255.0f, c->clear.rgba[2] / 255.0f,
-                 SDL_min(c->clear.rgba[3] / 128.0f, 1.0f));
+    float col[3] = { c->clear.rgba[0] / 255.0f, c->clear.rgba[1] / 255.0f, c->clear.rgba[2] / 255.0f };
+#ifdef NW_GL21
+    if (nw_be.target->addr == NW_SURF_BACK && (uint32_t)(c - p->cmds) < nw_be_fog.end) {
+        for (int k = 0; k < 3; k++) {
+            col[k] += (nw_be_fog.rgba[k] - col[k]) * nw_be_fog.rgba[3];
+        }
+    }
+#endif
+    glClearColor(col[0], col[1], col[2], SDL_min(c->clear.rgba[3] / 128.0f, 1.0f));
     nw_gl_clear_depth(1.0 - c->clear.z / 8388607.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_SCISSOR_TEST);
@@ -963,6 +979,12 @@ static void nw_be_object(const NwPacket *p, const NwCmd *c, NwVuProgram program,
     o->frag[1] = -16.0f / (float)nw_be.target->n;
     o->frag[2] = (float)v->xyoffset[0] - 8.0f;
     o->frag[3] = (float)(nw_be.target->th * 16 + v->xyoffset[1]) - 8.0f;
+#ifdef NW_GL21 /* clip space to the same */
+    o->frag[0] = 8.0f * (float)nw_be.width;
+    o->frag[1] = -8.0f * (float)nw_be.height;
+    o->frag[2] = 8.0f * (float)nw_be.width + (float)v->xyoffset[0] - 8.0f;
+    o->frag[3] = 8.0f * (float)nw_be.height + (float)v->xyoffset[1] - 8.0f;
+#endif
     if (c->light != NW_LIGHT_NONE && (program == NW_VU_TRIXUV || program == NW_VU_SKINXUV ||
                                       program == NW_VU_TRIGLASS || program == NW_VU_SKNGLASS)) {
         nw_vu1init_uv(o, c->local, &p->lights[c->light]);
@@ -1115,10 +1137,134 @@ static void nw_be_silhouettes(const NwPacket *p)
     nw_vu_unbound();
 }
 
+#ifdef NW_GL21
+/* A texture under another palette (the shadows), which is part of the texture here. */
+static const NwVuTexture *nw_be_reclut(const NwGpuTex *tex, const NwGpuTex *clut)
+{
+    static struct {
+        uint64_t tex, clut, seen;
+        NwVuTexture gl;
+    } kept[8];
+    static uint64_t uses;
+    static NwTex t;
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < SDL_arraysize(kept); i++) {
+        if (kept[i].seen && kept[i].tex == tex->serial && kept[i].clut == clut->serial) {
+            kept[i].seen = ++uses;
+            return &kept[i].gl;
+        }
+        at = kept[i].seen < kept[at].seen ? i : at;
+    }
+    if (kept[at].seen) {
+        nw_vu_texture_free(&kept[at].gl);
+    }
+    t = tex->tex;
+    memcpy(t.clut, clut->tex.clut, sizeof(t.clut));
+    nw_vu_texture(&kept[at].gl, &t);
+    kept[at].tex = tex->serial;
+    kept[at].clut = clut->serial;
+    kept[at].seen = ++uses;
+    return &kept[at].gl;
+}
+
+static void nw_be_fog_find(const NwPacket *p)
+{
+    const NwCmd *c = NULL;
+    memset(&nw_be_fog, 0, sizeof(nw_be_fog));
+    uint32_t cleared = 0;
+    for (uint32_t i = 0; i < p->ncmds && !c; i++) {
+        const NwCmd *q = &p->cmds[i];
+        if (q->op == NW_CMD_CLEAR && q->clear.mask & 2) {
+            cleared = i;
+        }
+        if (q->op == NW_CMD_VERTS && q->zclut && q->zclut <= p->nzcluts && q->alpha == (0x100 | 0x44) &&
+            !p->zcluts[q->zclut - 1].alpha && !p->zcluts[q->zclut - 1].spot) {
+            c = q;
+            nw_be_fog.end = i;
+            nw_be_fog.cleared = cleared;
+        }
+    }
+    if (!c) {
+        return;
+    }
+    const NwZClut *z = &p->zcluts[c->zclut - 1];
+    const NwVuSpriteVertex *v = &p->verts[c->first];
+    uint8_t table[256][4];
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t at = z->base + (i << z->shift);
+        uint32_t t = z->clut[i == 0 && z->base ? z->far & 0xFF : (at >> z->shift) & 0xFF];
+        uint32_t a = t >> 24;
+        if (z->clear) {
+            a = a < 128 && at <= z->clear_z[0] ? 128 : a >= 128 && at >= z->clear_z[1] ? 0 : a;
+        }
+        if ((float)at > v->pos[2]) { /* its rectangle's Z: nearer than that nothing has it */
+            a = 0;
+        }
+        a = a * v->col[3] * 255 / (128 * 128);
+        table[i][0] = (uint8_t)t;
+        table[i][1] = (uint8_t)(t >> 8);
+        table[i][2] = (uint8_t)(t >> 16);
+        table[i][3] = (uint8_t)SDL_min(a, 255);
+    }
+    float span = (float)(256u << z->shift);
+    const float depth[2] = { 8388607.0f / 2.0f / span, 0.5f / 256.0f - (float)z->base / span };
+    nw_vu21_fog_table((const uint8_t(*)[4])table, depth);
+    for (int k = 0; k < 4; k++) {
+        nw_be_fog.rgba[k] = table[0][k] / 255.0f;
+    }
+}
+
+/* Whether command i draws from the target at addr. */
+static bool nw_be_reads(const NwPacket *p, uint32_t i, int32_t addr)
+{
+    const NwCmd *c = &p->cmds[i];
+    if (c->op == NW_CMD_CLEAR || c->op == NW_CMD_TARGET || c->op == NW_CMD_WAVES || c->op == NW_CMD_VOLUMES ||
+        (c->op == NW_CMD_VERTS && (c->zclut || c->stencil || c->silhouette))) {
+        return false;
+    }
+    return c->mtl != NW_MTL_NONE && p->mtls[c->mtl].surf.addr == addr;
+}
+
+/* The game copies the frame for effects that may not be in it, and here each copy is all of the tiles written out and
+ * read back. The command after the ones that fill the target of i, when none draws from it before it is filled again (in
+ * the next frame, as in this one); else i. */
+static uint32_t nw_be_unread(const NwPacket *p, uint32_t i)
+{
+    int32_t addr = p->cmds[i].target.surf.addr;
+    if (addr == NW_SURF_BACK || addr == NW_SURF_FRONT || addr == 0) {
+        return i;
+    }
+    uint32_t end = i + 1;
+    while (end < p->ncmds && (p->cmds[end].op == NW_CMD_RECT || p->cmds[end].op == NW_CMD_CLEAR)) {
+        end++;
+    }
+    if (end == p->ncmds || p->cmds[end].op != NW_CMD_TARGET) {
+        return i;
+    }
+    for (uint32_t n = 0, k = end; n < p->ncmds; n++, k = k + 1 < p->ncmds ? k + 1 : 0) {
+        if (p->cmds[k].op == NW_CMD_TARGET && p->cmds[k].target.surf.addr == addr) {
+            return end;
+        }
+        if (nw_be_reads(p, k, addr)) {
+            return i;
+        }
+    }
+    return end;
+}
+
+static void nw_be_fog_at(uint32_t i)
+{
+    bool back = nw_be.target && nw_be.target->addr == NW_SURF_BACK;
+    nw_vu21_fog(!back || i >= nw_be_fog.end ? NW_VU21_FOG_NONE
+                : i < nw_be_fog.cleared     ? NW_VU21_FOG_FARTHEST
+                                            : NW_VU21_FOG_DEPTH);
+}
+#endif
+
 static void nw_be_tris(const NwPacket *p, const NwCmd *c)
 {
 #ifdef NW_GL21
-    if (c->zclut || c->stencil || c->silhouette) { /* fog, lights and shadows: not in the prototype */
+    if (c->zclut || c->stencil || c->silhouette) { /* the fog is the draws' own; no spot lights yet */
         return;
     }
 #endif
@@ -1172,6 +1318,11 @@ static void nw_be_tris(const NwPacket *p, const NwCmd *c)
         clut.clut = c->clut->gl.clut;
         m.tex = &clut;
     }
+#ifdef NW_GL21
+    if (c->clut && c->mtl != NW_MTL_NONE && p->mtls[c->mtl].tex) {
+        m.tex = nw_be_reclut(p->mtls[c->mtl].tex, c->clut);
+    }
+#endif
     NwMtlPass pass[2];
     glBindVertexArray(nw_be.verts_vao);
     uint32_t n = nw_vu_use(program, &o, &m, pass);
@@ -1614,6 +1765,10 @@ static void nw_be_batch(const NwPacket *p, const NwCmd *c, const NwBatch *b)
     nw_be_screen(&p->views[c->view], nw_be.width, nw_be.height, screen);
     nw_vu1init(&o, identity, screen);
     NwVuMaterial m = nw_be_material(p, c, c->op == NW_CMD_DRAW && c->mesh->mesh.uvrow);
+    if (c->op == NW_CMD_PARTICLES && m.state.afail & 1) { /* what fails is drawn too, only without Z: one pass */
+        m.state.ate = false;
+        m.state.zmsk = true;
+    }
     const void *first = nw_batch_bind(b);
     NwMtlPass pass[2];
     uint32_t n = nw_vu_use(NW_VU_TRICU, &o, &m, pass);
@@ -1701,6 +1856,7 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
 #ifdef NW_GL21
     nw_be_poses(p);
     nw_be_batches(p);
+    nw_be_fog_find(p);
 #else
     nw_be_ptls(p);
     nw_be_pool(p);
@@ -1729,6 +1885,16 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
         nw_crash_phase(c->op <= NW_CMD_WAVES ? nw_be_cmd_names[c->op] : "command", i, p->ncmds);
         nw_be_gems_flush(p, c);
 #ifdef NW_GL21
+        for (uint32_t end; c->op == NW_CMD_TARGET && (end = nw_be_unread(p, i)) != i; c = &p->cmds[i]) {
+            for (; i < end; i++) {
+                rects += p->cmds[i].op == NW_CMD_RECT;
+            }
+        }
+        if (c->op == NW_CMD_TARGET && nw_be.target == back && c->target.surf.addr == NW_SURF_BACK &&
+            c->target.width == nw_be.width && c->target.height == nw_be.height && c->target.surf.tcc == nw_be.alpha) {
+            continue;
+        }
+        nw_be_fog_at(i);
         const NwBatch *batch = nw_batch_of(i);
         if (batch) {
             if (batch->first == i) {
@@ -1777,6 +1943,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             break;
         }
     }
+#ifdef NW_GL21
+    nw_vu21_fog(NW_VU21_FOG_NONE);
+#endif
     nw_be_gems_flush(p, NULL);
     nw_gl_wireframe(false);
     nw_be_resolve(back);

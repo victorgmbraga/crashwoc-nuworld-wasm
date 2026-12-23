@@ -371,6 +371,13 @@ void tbslotReset(TbSet *set, int slot)
 
 int tbslotLastValue(TbSet *set, int slot)
 {
+#ifdef NW_GL21
+    /* The game's step asks how long its last frames took, and when it is under a field for frames that all came late, it
+     * no longer makes up for them: slow motion. Here a frame can be late for the other threads' work, not only its own. */
+    if (!set) {
+        return SDL_MAX_SINT32;
+    }
+#endif
     set = set ? set : nw_tb_main_set;
     slot &= 0xF;
     return set->values[slot][set->current[slot]];

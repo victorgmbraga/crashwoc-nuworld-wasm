@@ -129,6 +129,13 @@ struct NwVifSkin;
 void nw_vu21_pose(NwVu21SkinVertex *out, const struct NwVifSkin *s, const float (*joints)[16], const float *weights,
                   uint32_t nweights);
 /* Into the array buffer that is bound, from the byte offset on. */
+typedef enum NwVu21Fog {
+    NW_VU21_FOG_NONE,
+    NW_VU21_FOG_DEPTH,
+    NW_VU21_FOG_FARTHEST, /* the share of the far end, whatever the depth */
+} NwVu21Fog;
+void nw_vu21_fog_table(const uint8_t table[256][4], const float depth[2]);
+void nw_vu21_fog(NwVu21Fog fog);
 void nw_vu21_skin_attribs(size_t offset);
 #endif
 /* MSCAL 0x302: skin in tri, skinxuv in xformuv, sknglass in glass; NW_VU_PROGRAMS for the other packages. */

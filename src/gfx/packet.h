@@ -25,6 +25,7 @@ typedef struct NwGpuTex {
     NwTex tex;
     NwVuTexture gl;
     uint32_t live;
+    uint64_t serial;
 } NwGpuTex;
 
 typedef struct NwGpuSprites {

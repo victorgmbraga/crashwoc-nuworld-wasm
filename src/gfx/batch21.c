@@ -61,8 +61,8 @@ void nw_batches_stats(uint32_t *batches, uint32_t *draws, uint32_t *verts)
 }
 
 /* The world's directions that move a point by a face-on quad's unit of x and of y on the screen and leave its depth:
- * d with d x vs = (faceon[1], 0, 0, 0), then (0, faceon[3], 0, 0). False when the view has none. */
-static bool nw_batch_faceon(const NwView *v, NwVec4 span[2])
+ * d with d x vs = (x, 0, 0, 0), then (0, y, 0, 0). False when the view has none. */
+static bool nw_batch_faceon(const NwView *v, float x, float y, NwVec4 span[2])
 {
     float a[3][3], cof[3][3], det = 0.0f;
     static const int col[3] = { 0, 1, 3 };
@@ -82,7 +82,7 @@ static bool nw_batch_faceon(const NwView *v, NwVec4 span[2])
         return false;
     }
     for (int i = 0; i < 2; i++) {
-        float f = v->faceon[i ? 3 : 1] / det;
+        float f = (i ? y : x) / det;
         float d[3] = { cof[0][i] * f, cof[1][i] * f, cof[2][i] * f }, z = 0.0f, size = 0.0f;
         for (int r = 0; r < 3; r++) {
             z += d[r] * v->vs[r * 4 + 2];
@@ -102,13 +102,21 @@ static bool nw_batch_fits(const NwPacket *p, const NwCmd *c)
     if (c->op == NW_CMD_SPRITES) {
         NwVec4 span[2];
         if (!c->sprites || !c->sprites->vao || !c->sprites->sprites.count ||
-            (!c->sprites->sprites.facey && !nw_batch_faceon(&p->views[c->view], span))) {
+            (!c->sprites->sprites.facey && 
+             !nw_batch_faceon(&p->views[c->view], p->views[c->view].faceon[1], p->views[c->view].faceon[3], span))) {
             return false;
         }
     } else if (c->op == NW_CMD_DRAW) {
         const NwVuProg *mpg = c->mpg;
         if (!c->mesh || !c->mesh->vao || !c->mesh->mesh.ntris || c->mesh->mesh.nverts > NW_BATCH_VERTS ||
             nw_vu_program(mpg ? mpg->name : NULL) != NW_VU_TRICU) {
+            return false;
+        }
+    } else if (c->op == NW_CMD_PARTICLES) {
+        NwVec4 span[2];
+        const NwGpuTex *tex = c->mtl != NW_MTL_NONE ? p->mtls[c->mtl].tex : NULL;
+        if (!tex || !tex->tex.nlevels || c->ptllist >= p->nptllists || c->first + c->count > p->nptls || !c->count ||
+            c->count > NW_BATCH_VERTS / 4 || !nw_batch_faceon(&p->views[c->view], 1.0f, 1.0f, span)) {
             return false;
         }
     } else {
@@ -123,7 +131,7 @@ static bool nw_batch_fits(const NwPacket *p, const NwCmd *c)
 /* Of the material, what a vertex-coloured draw reads. */
 static bool nw_batch_same(const NwPacket *p, const NwCmd *a, const NwCmd *b)
 {
-    if (a->view != b->view) {
+    if (a->view != b->view || (a->op == NW_CMD_PARTICLES) != (b->op == NW_CMD_PARTICLES)) {
         return false;
     }
     bool ra = a->op == NW_CMD_DRAW && a->mesh->mesh.uvrow, rb = b->op == NW_CMD_DRAW && b->mesh->mesh.uvrow;
@@ -204,7 +212,7 @@ static uint32_t nw_batch_sprites(const NwPacket *p, const NwCmd *c, NwBatchVerte
         y1 = row[1];
     } else {
         NwVec4 span[2];
-        nw_batch_faceon(&p->views[c->view], span);
+        nw_batch_faceon(&p->views[c->view], p->views[c->view].faceon[1], p->views[c->view].faceon[3], span);
         x1 = span[0];
         y1 = span[1];
     }
@@ -226,15 +234,80 @@ static uint32_t nw_batch_sprites(const NwPacket *p, const NwCmd *c, NwBatchVerte
     return s->count * 4;
 }
 
+/* ptl.vsm: the age in 64ths picks the corners' offsets (GS units) and the colour; dead before birth or past 62.9.
+ * Returns the vertices made, six indices to every four. */
+static uint32_t nw_batch_particles(const NwPacket *p, const NwCmd *c, NwBatchVertex *out, uint16_t *idx, uint32_t base)
+{
+    static const uint16_t quad[6] = { 0, 1, 2, 1, 2, 3 };
+    static const int corner[4] = { 0, 2, 1, 3 };
+    const NwPtlList *list = &p->ptllists[c->ptllist];
+    const NwTexLevel *level = &p->mtls[c->mtl].tex->tex.levels[0];
+    NwVec4 row[4], span[2];
+    int16_t tex[4][2];
+    uint32_t n = 0;
+    memcpy(row, c->local, sizeof(row));
+    nw_batch_faceon(&p->views[c->view], 1.0f, 1.0f, span);
+    for (int k = 0; k < 4; k++) {
+        float u = (float)(list->uv[corner[k]][0] & 0x3FFF) / (16.0f * (float)level->width);
+        float v = (float)(list->uv[corner[k]][1] & 0x3FFF) / (16.0f * (float)level->height);
+        tex[k][0] = (int16_t)SDL_min(u * 4096.0f + 0.5f, 32767.0f);
+        tex[k][1] = (int16_t)SDL_min(v * 4096.0f + 0.5f, 32767.0f);
+    }
+    for (uint32_t i = 0; i < c->count; i++) {
+        const NwPtl *ptl = &p->ptls[c->first + i];
+        float t = list->head[3] - ptl->birth, age = ptl->rate * t;
+        if (!(t >= 0.0f) || !(age <= 62.9f)) {
+            continue;
+        }
+        int at = (int)age & 63, next = SDL_min(at + 1, 63);
+        const uint32_t *tri = list->tri[at];
+        if (!(tri[3] & 0xFF)) { /* no alpha: it adds nothing */
+            continue;
+        }
+        float f = age - (float)(int)age, a[6], b[6];
+        memcpy(a, tri, sizeof(a));
+        memcpy(b, list->tri[next], sizeof(b));
+        for (int k = 0; k < 6; k++) {
+            a[k] += (b[k] - a[k]) * f;
+        }
+        NwVec4 pos = row[0] * (ptl->pos[0] + ptl->mom[0] * t) +
+                     row[1] * (ptl->pos[1] + ptl->mom[1] * t + list->head[1] * t * t) +
+                     row[2] * (ptl->pos[2] + ptl->mom[2] * t) + row[3];
+        for (int k = 0; k < 4; k++) {
+            float x = k & 1 ? a[4] : a[0], y = k & 1 ? a[5] : a[1];
+            if (k >= 2) {
+                x += a[2];
+                y += a[3];
+            }
+            NwBatchVertex *v = &out[n + (uint32_t)k];
+            nw_batch_put(v, pos + span[0] * x + span[1] * y);
+            memcpy(v->tex, tex[k], sizeof(v->tex));
+            for (int j = 0; j < 4; j++) {
+                v->col[j] = (uint8_t)tri[j];
+            }
+        }
+        for (int k = 0; k < 6; k++) {
+            *idx++ = (uint16_t)(base + n + quad[k]);
+        }
+        n += 4;
+    }
+    return n;
+}
+
 static void nw_batch_sizes(const NwCmd *c, uint32_t *nverts, uint32_t *nidx)
 {
+    if (c->op == NW_CMD_PARTICLES) {
+        *nverts = c->count * 4;
+        *nidx = c->count * 6;
+        return;
+    }
     *nverts = c->op == NW_CMD_DRAW ? c->mesh->mesh.nverts : c->sprites->sprites.count * 4;
     *nidx = c->op == NW_CMD_DRAW ? c->mesh->mesh.ntris * 3 : c->sprites->sprites.count * 6;
 }
 
 static bool nw_batch_fill(const NwPacket *p, uint32_t b, uint32_t vat, uint32_t iat)
 {
-    const NwBatch *t = &nw_bt.batch[b];
+    NwBatch *t = &nw_bt.batch[b];
     if (vat + t->nverts > nw_bt.vcap) {
         uint32_t cap = (vat + t->nverts) * 3 / 2;
         NwBatchVertex *v = SDL_realloc(nw_bt.verts, (size_t)cap * sizeof(*v));
@@ -259,7 +332,10 @@ static bool nw_batch_fill(const NwPacket *p, uint32_t b, uint32_t vat, uint32_t 
         if (nw_bt.of[i] == b) {
             uint32_t nv, ni;
             nw_batch_sizes(c, &nv, &ni);
-            if (c->op == NW_CMD_DRAW) {
+            if (c->op == NW_CMD_PARTICLES) {
+                nv = nw_batch_particles(p, c, nw_bt.verts + vat + v, nw_bt.idx + iat + n, v);
+                ni = nv / 4 * 6;
+            } else if (c->op == NW_CMD_DRAW) {
                 nw_batch_mesh(c, nw_bt.verts + vat + v, nw_bt.idx + iat + n, v);
             } else {
                 nw_batch_sprites(p, c, nw_bt.verts + vat + v, nw_bt.idx + iat + n, v);
@@ -268,6 +344,8 @@ static bool nw_batch_fill(const NwPacket *p, uint32_t b, uint32_t vat, uint32_t 
             n += ni;
         }
     }
+    t->nverts = v;
+    t->nidx = n;
     nw_bt.worked += v;
     return true;
 }
@@ -385,22 +463,26 @@ void nw_batches_build(const NwPacket *p)
         b->end = i + 1;
         b->nverts += nv;
         b->nidx += ni;
+        nw_bt.of[i] = nw_bt.nbatch - 1;
+        nw_bt.draws++;
+        if (c->op == NW_CMD_PARTICLES) {
+            b->key = 0; /* never the same twice */
+            continue;
+        }
         b->key = nw_batch_mix(b->key, c->op == NW_CMD_DRAW ? &c->mesh->serial : &c->sprites->serial, 8);
         b->key = nw_batch_mix(b->key, c->local, sizeof(c->local));
         if (c->op == NW_CMD_SPRITES) {
             b->key = nw_batch_mix(b->key, p->views[c->view].faceon, sizeof(p->views[c->view].faceon));
             b->key = nw_batch_mix(b->key, p->views[c->view].vs, c->sprites->sprites.facey ? 0 : sizeof(p->views[0].vs));
         }
-        nw_bt.of[i] = nw_bt.nbatch - 1;
-        nw_bt.draws++;
     }
     nw_bt.ncmds = p->ncmds;
 
     uint32_t vat = 0, iat = 0;
     for (uint32_t i = 0; i < nw_bt.nbatch; i++) {
-        bool again;
+        bool again = false;
         b = &nw_bt.batch[i];
-        NwKept *k = nw_batch_kept(b->key, &again);
+        NwKept *k = b->key ? nw_batch_kept(b->key, &again) : NULL;
         if (again && !k->vao && nw_batch_fill(p, i, vat, iat)) {
             nw_batch_names(&k->vao, &k->vbo, &k->ibo);
             nw_batch_upload(vat, b->nverts, iat, b->nidx, GL_STATIC_DRAW);

@@ -1,7 +1,8 @@
 /* gfx/vu.h for OpenGL 2.1 (NUWORLD_GL21): the Mali-450, whose fragment stage has 16-bit floats and no integers, and whose
  * vertex stage reads no textures. In place of the one program that is the GS's texture unit there is a small program per
  * draw state: the GPU filters, wraps and blends, and the palettes are applied when a texture is uploaded.
- * Skins are posed on the processor (nw_vu21_pose). Not drawn yet: particles, depth CLUTs, the frame-copy programs (water, glass) and the port's own gems. */
+ * Skins are posed on the processor (nw_vu21_pose), particles made there (batch21.c), and the fog is each draw's own, not
+ * a pass over the frame's Z (nw_vu21_fog). Not drawn: spot lights, heat haze, stencil shadows, the port's own gems. */
 #include "gfx/vu.h"
 
 #include <string.h>
@@ -27,7 +28,20 @@ static const char nw_vu21_vs[] =
     "uniform vec4 u_uv[4];\n"
     "uniform vec4 u_vu[2];\n"
     "uniform vec4 u_scale;\n" /* the colour's, the alpha's, the v's offset and factor (a surface is upside down) */
-    "#if PROGRAM == WATERUV\n"
+    "#define SCREEN (PROGRAM == WATER || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS)\n"
+    "#define NORMALUV (PROGRAM == TRIXUV || PROGRAM == SKINXUV || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS)\n"
+    "#if SCREEN\n"
+    "uniform vec4 u_gs;\n" /* clip space to GS x and y: factors, offsets */
+    "varying vec3 v_uvw;\n"
+    "#endif\n"
+    "#if FOG\n"
+    "uniform vec4 u_fogcol;\n" /* and the share of the nearest */
+    "uniform vec4 u_fogat[3];\n"
+    "#if FOG == 1\n"
+    "varying vec3 v_fog;\n"
+    "#endif\n"
+    "#endif\n"
+    "#if PROGRAM == WATERUV || PROGRAM == WATER\n"
     "uniform vec4 u_wave[32];\n"
     "#endif\n"
     "varying vec4 v_col;\n"
@@ -56,10 +70,19 @@ static const char nw_vu21_vs[] =
     "    gl_Position = u_lv * p;\n"
     "    st = wave.xy * u_vu[0].z + (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n"
     "    c = a_col;\n"
+    "#elif PROGRAM == WATER\n"
+    "    vec4 wave = u_wave[int(mod(a_tex.z, 32.0))];\n"
+    "    p.y += wave.w;\n"
+    "    gl_Position = u_lv * p;\n"
+    "    st = wave.xy * u_vu[0].z + (u_vu[1].zw * 8.0 - 32768.0) * u_vu[1].xy;\n"
+    "    c = u_diffuse;\n"
     "#else\n"
     "    gl_Position = u_lv * p;\n"
-    "#if PROGRAM == TRIXUV || PROGRAM == SKINXUV\n"
+    "#if NORMALUV\n"
     "    st = vec2(dot(u_uv[0].xyz, n), dot(u_uv[1].xyz, n)) + u_uv[3].xy;\n"
+    "#if SCREEN\n"
+    "    st = st * u_vu[0].z + u_vu[0].xy;\n"
+    "#endif\n"
     "    c = u_diffuse;\n"
     "#else\n"
     "    st = (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n" /* a skin has no STROW: zw 0 */
@@ -84,6 +107,20 @@ static const char nw_vu21_vs[] =
     "#endif\n"
     "#endif\n"
     "    v_col = clamp(c, 0.0, 255.0) * u_scale.xxxy;\n"
+    /* The frame copy is read at the pixel's own place, moved by st: linear on the screen, so times w here. */
+    "#if SCREEN\n"
+    "    vec2 at = (gl_Position.xy * u_gs.xy + gl_Position.w * u_gs.zw) * u_vu[1].xy + st * gl_Position.w;\n"
+    "    v_uvw = vec3(at.x, u_scale.z * gl_Position.w + at.y * u_scale.w, gl_Position.w);\n"
+    "#endif\n"
+    /* The fog's share by the distance, in four straight pieces; perspective makes it linear over the triangle too. */
+    "#if FOG\n"
+    "    float far = gl_Position.w / max(gl_Position.w - gl_Position.z, 1e-4);\n"
+    "    float share = u_fogcol.a + dot(clamp((far - u_fogat[0]) * u_fogat[1], 0.0, 1.0), u_fogat[2]);\n"
+    "    v_col.rgb *= 1.0 - share;\n"
+    "#if FOG == 1\n"
+    "    v_fog = u_fogcol.rgb * share;\n"
+    "#endif\n"
+    "#endif\n"
     "    v_uv = vec2(st.x, u_scale.z + st.y * u_scale.w);\n"
     "}\n";
 
@@ -92,12 +129,21 @@ static const char nw_vu21_fs[] =
     "varying vec2 v_uv;\n"
     "uniform sampler2D u_tex;\n"
     "uniform float u_aref;\n"
+    "#if PROGRAM == WATER || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS\n"
+    "varying vec3 v_uvw;\n"
+    "#define TEXEL texture2DProj(u_tex, v_uvw)\n"
+    "#else\n"
+    "#define TEXEL texture2D(u_tex, v_uv)\n"
+    "#endif\n"
+    "#if FOG == 1\n"
+    "varying vec3 v_fog;\n"
+    "#endif\n"
     "void main()\n"
     "{\n"
     "#if TEXTURE == 1\n"
-    "    vec4 c = v_col * texture2D(u_tex, v_uv);\n"
+    "    vec4 c = v_col * TEXEL;\n"
     "#elif TEXTURE == 2\n"
-    "    vec4 c = vec4(v_col.rgb * texture2D(u_tex, v_uv).rgb, v_col.a);\n"
+    "    vec4 c = vec4(v_col.rgb * TEXEL.rgb, v_col.a);\n"
     "#else\n"
     "    vec4 c = v_col;\n"
     "#endif\n"
@@ -113,20 +159,29 @@ static const char nw_vu21_fs[] =
     "#if ASCOLOUR\n"
     "    c.rgb = c.aaa;\n"
     "#endif\n"
+    "#if FOG == 1\n"
+    "    c.rgb += v_fog;\n"
+    "#endif\n"
     "    gl_FragColor = c;\n"
     "}\n";
 
 enum { TEST_NONE, TEST_GE, TEST_LT, TEST_EQ, TEST_NE, TESTS };
 enum { TEX_NONE, TEX_RGBA, TEX_RGB, TEX_MODES };
+enum { FOG_NONE, FOG_BLEND, FOG_FADE, FOG_MODES };
 
 typedef struct NwVu21 {
     GLuint prog;
     bool failed;
-    GLint lv, diffuse, ambient, lightdir, lightcol, uvoff, sprite, uv, vu, scale, wave, aref;
+    GLint lv, diffuse, ambient, lightdir, lightcol, uvoff, sprite, uv, vu, scale, wave, aref, gs, fogcol, fogat;
     uint32_t waves; /* the table its uniforms hold */
 } NwVu21;
 
-static NwVu21 nw_vu21[NW_VU_PROGRAMS][TEX_MODES][TESTS][2];
+static NwVu21 nw_vu21[NW_VU_PROGRAMS][TEX_MODES][TESTS][2][FOG_MODES];
+/* The curve: the share at the near end and what each piece adds, from its start over 1 / its length. */
+static struct {
+    float col[4], at[3][4], farthest;
+} nw_vu21_curve;
+static NwVu21Fog nw_vu21_fogged;
 static NwTexFilter nw_vu_filter_mode;
 static bool nw_vu_alpha = true;
 static float nw_vu21_wave[32][4];
@@ -150,17 +205,18 @@ static GLuint nw_vu21_shader(GLenum type, const char *head, const char *src)
 }
 
 /* Linked at the first draw that needs it. */
-static NwVu21 *nw_vu21_program(NwVuProgram program, int texture, int test, bool ascolour)
+static NwVu21 *nw_vu21_program(NwVuProgram program, int texture, int test, bool ascolour, int fog)
 {
     static const char *const names[] = { "TRIC", "TRICU", "TRICA", "TRICDV", "FACEON", "FACEY", "SKIN", "TRIXUV",
-                                         "SKINXUV", "PTL", "WATER", "WATERUV" };
-    NwVu21 *v = &nw_vu21[program][texture][test][ascolour];
+                                         "SKINXUV", "PTL", "WATER", "WATERUV", "TRIGLASS", "SKNGLASS" };
+    NwVu21 *v = &nw_vu21[program][texture][test][ascolour][fog];
     if (v->prog || v->failed) {
         return v->failed ? NULL : v;
     }
-    char head[512];
-    int n = SDL_snprintf(head, sizeof(head), "#define PROGRAM %d\n#define TEXTURE %d\n#define TEST %d\n#define ASCOLOUR %d\n",
-                         (int)program, texture, test, ascolour);
+    char head[768];
+    int n = SDL_snprintf(head, sizeof(head), "#define PROGRAM %d\n#define TEXTURE %d\n#define TEST %d\n#define ASCOLOUR %d\n"
+                         "#define FOG %d\n",
+                         (int)program, texture, test, ascolour, fog);
     for (size_t i = 0; i < SDL_arraysize(names); i++) {
         n += SDL_snprintf(head + n, sizeof(head) - (size_t)n, "#define %s %d\n", names[i], (int)i);
     }
@@ -179,7 +235,7 @@ static NwVu21 *nw_vu21_program(NwVuProgram program, int texture, int test, bool 
     if (!ok) {
         char log[1024] = "";
         glGetProgramInfoLog(p, sizeof(log), NULL, log);
-        nw_log_error(NW_LOG_GL, "vu21: program %d %d %d %d: %s", (int)program, texture, test, ascolour, log);
+        nw_log_error(NW_LOG_GL, "vu21: program %d %d %d %d %d: %s", (int)program, texture, test, ascolour, fog, log);
         v->failed = true;
         return NULL;
     }
@@ -195,6 +251,9 @@ static NwVu21 *nw_vu21_program(NwVuProgram program, int texture, int test, bool 
     v->scale = glGetUniformLocation(p, "u_scale");
     v->wave = glGetUniformLocation(p, "u_wave");
     v->aref = glGetUniformLocation(p, "u_aref");
+    v->gs = glGetUniformLocation(p, "u_gs");
+    v->fogcol = glGetUniformLocation(p, "u_fogcol");
+    v->fogat = glGetUniformLocation(p, "u_fogat");
     glUseProgram(p);
     glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
     return v;
@@ -209,7 +268,7 @@ bool nw_vu_init(void)
 
 void nw_vu_shutdown(void)
 {
-    NwVu21 *v = &nw_vu21[0][0][0][0];
+    NwVu21 *v = &nw_vu21[0][0][0][0][0];
     for (size_t i = 0; i < sizeof(nw_vu21) / sizeof(*v); i++) {
         glDeleteProgram(v[i].prog);
     }
@@ -237,7 +296,7 @@ NwVuProgram nw_vu_program(const char *package)
 
 bool nw_vu21_draws(NwVuProgram program)
 {
-    return program <= NW_VU_SKINXUV || program == NW_VU_WATERUV;
+    return program <= NW_VU_SKINXUV || (program >= NW_VU_WATER && program <= NW_VU_SKNGLASS);
 }
 
 /* Unit 0 alone, whose texture is known until something else binds. */
@@ -329,8 +388,13 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
     }
     bool textured = m->tex && m->tex->index;
     bool surface = textured && m->tex->surface;
+    /* A frame copy has its fog. */
+    int fog = !nw_vu21_fogged || surface                                      ? FOG_NONE
+              : !m->state.abe || (!b.as_colour && b.dst != NW_BLEND_ONE)      ? FOG_BLEND
+              : b.as_colour                                                   ? FOG_NONE
+                                                                              : FOG_FADE;
     NwVu21 *v = nw_vu21_program(program, !textured ? TEX_NONE : m->tex->tcc || !surface ? TEX_RGBA : TEX_RGB, test,
-                                m->state.abe && b.as_colour);
+                                m->state.abe && b.as_colour, fog);
     glColorMask(pass->rgb, pass->rgb, pass->rgb, pass->alpha && nw_vu_alpha);
     glDepthMask(pass->z);
     if (!v) {
@@ -346,6 +410,14 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
     glUniform4fv(v->sprite, 1, o->sprite);
     glUniform4fv(v->uv, 4, o->uv[0]);
     glUniform4fv(v->vu, 2, m->vu);
+    glUniform4fv(v->gs, 1, o->frag);
+    if (fog) {
+        static const float still[3][4];
+        const float *k = nw_vu21_curve.col;
+        bool farthest = nw_vu21_fogged == NW_VU21_FOG_FARTHEST;
+        glUniform4f(v->fogcol, k[0], k[1], k[2], farthest ? nw_vu21_curve.farthest : k[3]);
+        glUniform4fv(v->fogat, 3, farthest ? still[0] : nw_vu21_curve.at[0]);
+    }
     glUniform1f(v->aref, ref / 128.0f);
     glUniform4f(v->scale, textured ? 1.0f / 128.0f : 1.0f / 255.0f,
                 textured && !surface ? 255.0f / (128.0f * 128.0f) : 1.0f / 128.0f, surface ? 1.0f : 0.0f,
@@ -354,6 +426,65 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
         glUniform4fv(v->wave, 32, nw_vu21_wave[0]);
         v->waves = nw_vu21_waves;
     }
+}
+
+/* The distance (w over w - z) at a place in the table, whose texel i is at (i + 0.5) / 256. */
+static float nw_vu21_fog_far(float i, const float depth[2])
+{
+    float d = ((i + 0.5f) / 256.0f - depth[1]) / depth[0];
+    return 1.0f / SDL_max(d, 1e-4f);
+}
+
+/* The table's 256 texels, the frame's far end first: the fog's colour, which is one, and its share, which only grows with
+ * the distance. depth: a pixel's texel coordinate is (w - z) / w * [0] + [1]. */
+void nw_vu21_fog_table(const uint8_t table[256][4], const float depth[2])
+{
+    static uint8_t held[256][4];
+    static float at[2];
+    if (memcmp(held, table, sizeof(held)) == 0 && memcmp(at, depth, sizeof(at)) == 0) {
+        return;
+    }
+    memcpy(held, table, sizeof(held));
+    memcpy(at, depth, sizeof(at));
+    memset(&nw_vu21_curve, 0, sizeof(nw_vu21_curve));
+    int top = 0; /* the nearest texel of the most share */
+    for (int i = 1; i < 256; i++) {
+        top = table[i][3] >= table[top][3] ? i : top;
+    }
+    for (int k = 0; k < 3; k++) {
+        nw_vu21_curve.col[k] = table[top][k] / 255.0f;
+    }
+    nw_vu21_curve.farthest = table[0][3] / 255.0f;
+    float most = table[top][3];
+    if (most <= 0.0f) {
+        return;
+    }
+    static const float shares[5] = { 0.01f, 0.2f, 0.5f, 0.8f, 0.99f };
+    float far[5], share[5];
+    int i = 255;
+    for (int k = 0; k < 5; k++) {
+        float want = shares[k] * most;
+        while (i > top && table[i][3] < want) {
+            i--;
+        }
+        float a = i < 255 ? table[i + 1][3] : 0.0f, b = table[i][3];
+        float part = i < 255 && b > a && want > a ? SDL_min((want - a) / (b - a), 1.0f) : 1.0f;
+        far[k] = nw_vu21_fog_far((float)i + 1.0f - part, depth);
+        share[k] = want;
+    }
+    share[0] = 0.0f;
+    share[4] = most;
+    for (int k = 0; k < 4; k++) {
+        nw_vu21_curve.at[0][k] = far[k];
+        nw_vu21_curve.at[1][k] = 1.0f / SDL_max(far[k + 1] - far[k], 1e-3f);
+        nw_vu21_curve.at[2][k] = (share[k + 1] - share[k]) / 255.0f;
+    }
+}
+
+/* For the draws from here on. */
+void nw_vu21_fog(NwVu21Fog fog)
+{
+    nw_vu21_fogged = fog;
 }
 
 void nw_vu_waves(const float waves[32][4])

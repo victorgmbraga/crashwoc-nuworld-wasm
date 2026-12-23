@@ -114,6 +114,10 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
 {
     SDL_zerop(p);
 
+#ifdef NW_GL21
+    /* Atomic commits have the GPU wait for the last flip before the next frame's first job: 30 a second, not 60. */
+    SDL_SetHint(SDL_HINT_KMSDRM_ATOMIC, "0");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
         nw_platform_fail("SDL could not start");
         return false;
