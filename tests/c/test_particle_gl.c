@@ -29,7 +29,7 @@ static void clear(void)
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
     glClearColor(13.0f / 255.0f, 17.0f / 255.0f, 23.0f / 255.0f, 0.3f);
-    glClearDepth(1.0);
+    nw_gl_clear_depth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 

@@ -5,6 +5,7 @@
 #include "app.h"
 #include "frontend/debug.h"
 #include "gfx/backend.h"
+#include "platform/log.h"
 #include "port/game.h"
 #include "port/scene.h"
 #include "shim/shim.h"
@@ -107,6 +108,7 @@ int nw_view_scene(NwPlatform *p, const char *name, int max_frames)
     nw_debug_panel("Scene", "Stats", nw_view_stats, NULL, false);
     nw_debug_panel("Scene", "Camera", nw_view_camera, NULL, false);
     nw_backend_debug_menu();
+    nw_debug_action("Debug", "Lose the Graphics Context", SDL_SCANCODE_UNKNOWN, nw_platform_gl_lose, NULL);
     if (!name) {
         nw_debug_show(true);
         SDL_SetWindowTitle(p->window, NW_APP_NAME " - scenes (F1)");
@@ -117,6 +119,11 @@ int nw_view_scene(NwPlatform *p, const char *name, int max_frames)
     while (running && nw_game_state() == NW_GAME_RUNNING) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_RENDER_DEVICE_RESET &&
+                !(nw_platform_gl_restore(p) && nw_debug_restore() && nw_backend_restore())) {
+                nw_log_error(NW_LOG_GL, "no new context: %s", SDL_GetError());
+                return 1;
+            }
             if (nw_debug_event(&e)) {
                 continue;
             }

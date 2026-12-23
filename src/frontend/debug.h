@@ -14,7 +14,8 @@ extern "C" {
 
 bool nw_debug_init(NwPlatform *p, const char *data_root);
 void nw_debug_shutdown(void);
-void nw_debug_restore(void); /* nw_ui_restore */
+/* As nw_ui_restore. */
+bool nw_debug_restore(void);
 
 /* True when the window should ignore the event. */
 bool nw_debug_event(const SDL_Event *e);

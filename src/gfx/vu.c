@@ -21,9 +21,19 @@ static const char nw_vu_vs[] =
     "layout(location = 6) in uvec4 a_joint1;\n"
     "layout(location = 7) in uvec2 a_nrmjoint;\n" /* the normal's joint, the delta count */
     "layout(location = 8) in uint a_delta;\n"
-    "uniform arrayf u_pool;\n"             /* the packet's palettes, a matrix as its four rows */
-    "uniform arrayf u_weights;\n"
-    "uniform arrayf u_deltas;\n"           /* the geom's deltas: x, y, z, shape */
+    "#if TEXELS_2D\n"
+    "#define TEXELS sampler2D\n"
+    "vec4 texels(sampler2D s, int i)\n"
+    "{\n"
+    "    return texelFetch(s, ivec2(i % TEXELS_2D, i / TEXELS_2D), 0);\n"
+    "}\n"
+    "#else\n"
+    "#define TEXELS samplerBuffer\n"
+    "#define texels texelFetch\n"
+    "#endif\n"
+    "uniform TEXELS u_pool;\n"             /* the packet's palettes, a matrix as its four rows */
+    "uniform TEXELS u_weights;\n"
+    "uniform TEXELS u_deltas;\n"           /* the geom's deltas: x, y, z, shape */
     "uniform int u_joints;\n"                     /* the draw's first row */
     "uniform ivec2 u_blend;\n"                    /* the draw's first weight and their count */
     "#else\n"
@@ -59,7 +69,7 @@ static const char nw_vu_vs[] =
     "#if PROGRAM == SKIN || PROGRAM == SKINXUV || PROGRAM == SKNGLASS || PROGRAM == SKNGEM\n"
     "vec3 row(uint joint, int r)\n"
     "{\n"
-    "    return nw_texel(u_pool, u_joints + int(joint) * 4 + r).xyz;\n"
+    "    return texels(u_pool, u_joints + int(joint) * 4 + r).xyz;\n"
     "}\n"
     "#endif\n"
     "void main()\n"
@@ -123,9 +133,9 @@ static const char nw_vu_vs[] =
     /* skinmod.vsm, skin.vsm: weights are not normalised; the normal turns under the heaviest joint alone. */
     "    vec3 q = a_pos;\n"
     "    for (uint k = 0u; k < a_nrmjoint.y && u_blend.y > 0; k++) {\n"
-    "        vec4 d = nw_texel(u_deltas, int(a_delta + k));\n"
+    "        vec4 d = texels(u_deltas, int(a_delta + k));\n"
     "        if (int(d.w) < u_blend.y) {\n"
-    "            q += nw_texel(u_weights, u_blend.x + int(d.w)).x * d.xyz;\n"
+    "            q += texels(u_weights, u_blend.x + int(d.w)).x * d.xyz;\n"
     "        }\n"
     "    }\n"
     "    vec3 p = vec3(0.0);\n"
@@ -549,6 +559,12 @@ static struct {
 } nw_vu[NW_VU_PROGRAMS];
 static NwTexFilter nw_vu_filter_mode;
 
+/* As many as the largest packets and geoms can need; the spec promises only 65536. */
+#define NW_VU_TEXELS (1 << 20)
+#define NW_VU_TEXEL_ROW 2048
+static int nw_vu_texel_cap;
+static bool nw_vu_texels_2d;
+
 static GLuint nw_vu_shader(GLenum type, NwVuProgram program, const char *src)
 {
     static const char *const names[NW_VU_PROGRAMS] = { "TRIC",    "TRICU", "TRICA", "TRICDV",  "FACEON",
@@ -556,7 +572,8 @@ static GLuint nw_vu_shader(GLenum type, NwVuProgram program, const char *src)
                                                        "WATER", "WATERUV", "TRIGLASS", "SKNGLASS", "PTL_GENERAL",
                                                        "GEM",     "SKNGEM" };
     char head[1024];
-    int n = SDL_snprintf(head, sizeof(head), "%s", NW_GLSL_HEADER);
+    int n = SDL_snprintf(head, sizeof(head), "%s#define TEXELS_2D %d\n", nw_gl_glsl(),
+                         nw_vu_texels_2d ? NW_VU_TEXEL_ROW : 0);
     for (int i = 0; i < NW_VU_PROGRAMS; i++) {
         n += SDL_snprintf(head + n, sizeof(head) - (size_t)n, "#define %s %d\n", names[i], i);
     }
@@ -639,9 +656,9 @@ static bool nw_vu_link(NwVuProgram program)
     glUniform1i(glGetUniformLocation(p, "u_tex"), 0);
     glUniform1i(glGetUniformLocation(p, "u_clut"), 1);
     glUniform1i(glGetUniformLocation(p, "u_surf"), 2);
-    glUniform1i(glGetUniformLocation(p, "u_pool"), 3);
-    glUniform1i(glGetUniformLocation(p, "u_weights"), 4);
-    glUniform1i(glGetUniformLocation(p, "u_deltas"), 5);
+    glUniform1i(glGetUniformLocation(p, "u_pool"), NW_VU_POOL);
+    glUniform1i(glGetUniformLocation(p, "u_weights"), NW_VU_WEIGHTS);
+    glUniform1i(glGetUniformLocation(p, "u_deltas"), NW_VU_DELTAS);
     glUniform1i(glGetUniformLocation(p, "u_depth"), 6);
     glUniform1i(glGetUniformLocation(p, "u_zpal"), 7);
     glUniform1i(glGetUniformLocation(p, "u_dst"), 8);
@@ -686,9 +703,9 @@ static bool nw_vu_silhouette_link(bool skin)
     nw_vu_sil[skin].joints = glGetUniformLocation(p, "u_joints");
     nw_vu_sil[skin].blend = glGetUniformLocation(p, "u_blend");
     glUseProgram(p);
-    glUniform1i(glGetUniformLocation(p, "u_pool"), 3);
-    glUniform1i(glGetUniformLocation(p, "u_weights"), 4);
-    glUniform1i(glGetUniformLocation(p, "u_deltas"), 5);
+    glUniform1i(glGetUniformLocation(p, "u_pool"), NW_VU_POOL);
+    glUniform1i(glGetUniformLocation(p, "u_weights"), NW_VU_WEIGHTS);
+    glUniform1i(glGetUniformLocation(p, "u_deltas"), NW_VU_DELTAS);
     return true;
 }
 
@@ -752,8 +769,102 @@ static void nw_vu_unused(uint32_t unit)
 }
 #endif
 
+void nw_vu_texel_limit(int texels)
+{
+    nw_vu_texel_cap = texels;
+}
+
+static void nw_vu_texels_rows(const float *data, GLenum layout, int channels, int count)
+{
+    int rows = count / NW_VU_TEXEL_ROW, rest = count % NW_VU_TEXEL_ROW;
+    if (rows) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, NW_VU_TEXEL_ROW, rows, layout, GL_FLOAT, data);
+    }
+    if (rest) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, rows, rest, 1, layout, GL_FLOAT,
+                        data + (size_t)rows * NW_VU_TEXEL_ROW * (size_t)channels);
+    }
+}
+
+void nw_vu_texels(NwVuTexels *t, NwVuTexelUnit unit, const float *data, uint32_t count, bool stream)
+{
+    GLint format = unit == NW_VU_WEIGHTS ? GL_R32F : GL_RGBA32F;
+    int channels = unit == NW_VU_WEIGHTS ? 1 : 4;
+    if (!t->tex) {
+        glGenTextures(1, &t->tex);
+    }
+    glActiveTexture(GL_TEXTURE0 + unit);
+#ifdef __EMSCRIPTEN__
+    /* Browsers clear a new image: one that is large enough stays. */
+    GLenum layout = unit == NW_VU_WEIGHTS ? GL_RED : GL_RGBA;
+    int rows = (int)((count + NW_VU_TEXEL_ROW - 1) / NW_VU_TEXEL_ROW);
+    (void)stream;
+    glBindTexture(GL_TEXTURE_2D, t->tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    if (rows > t->rows) {
+        t->rows = SDL_max(rows, t->rows * 2);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, NW_VU_TEXEL_ROW, t->rows, 0, layout, GL_FLOAT, NULL);
+    }
+    nw_vu_texels_rows(data, layout, channels, (int)count);
+#else
+    if (nw_vu_texels_2d) {
+        GLenum layout = unit == NW_VU_WEIGHTS ? GL_RED : GL_RGBA;
+        glBindTexture(GL_TEXTURE_2D, t->tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, NW_VU_TEXEL_ROW,
+                     (GLsizei)((count + NW_VU_TEXEL_ROW - 1) / NW_VU_TEXEL_ROW), 0, layout, GL_FLOAT, NULL);
+        nw_vu_texels_rows(data, layout, channels, (int)count);
+    } else {
+        if (!t->buffer) {
+            glGenBuffers(1, &t->buffer);
+        }
+        glBindBuffer(GL_TEXTURE_BUFFER, t->buffer);
+        glBufferData(GL_TEXTURE_BUFFER, (GLsizeiptr)count * channels * (GLsizeiptr)sizeof(float), data,
+                     stream ? GL_STREAM_DRAW : GL_STATIC_DRAW);
+        glBindTexture(GL_TEXTURE_BUFFER, t->tex);
+        glTexBuffer(GL_TEXTURE_BUFFER, (GLenum)format, t->buffer);
+    }
+#endif
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void nw_vu_texels_bind(const NwVuTexels *t, NwVuTexelUnit unit)
+{
+    glActiveTexture(GL_TEXTURE0 + unit);
+#ifdef __EMSCRIPTEN__
+    glBindTexture(GL_TEXTURE_2D, t->tex);
+#else
+    glBindTexture(nw_vu_texels_2d ? GL_TEXTURE_2D : GL_TEXTURE_BUFFER, t->tex);
+#endif
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void nw_vu_texels_free(NwVuTexels *t)
+{
+    glDeleteTextures(1, &t->tex);
+    glDeleteBuffers(1, &t->buffer);
+    *t = (NwVuTexels){ 0 };
+}
+
 bool nw_vu_init(void)
 {
+#ifdef __EMSCRIPTEN__
+    (void)nw_vu_texel_cap;
+    nw_vu_texels_2d = true; /* WebGL has no texture buffers */
+    memset(nw_vu_none, 0, sizeof(nw_vu_none));
+    nw_vu_unbound();
+#else
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &most);
+    if (nw_vu_texel_cap && most > nw_vu_texel_cap) {
+        most = nw_vu_texel_cap;
+    }
+    nw_vu_texels_2d = most < NW_VU_TEXELS;
+#endif
     for (int i = 0; i < NW_VU_PROGRAMS; i++) {
         if (!nw_vu_link((NwVuProgram)i)) {
             nw_vu_shutdown();

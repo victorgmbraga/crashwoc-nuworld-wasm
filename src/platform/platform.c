@@ -6,13 +6,8 @@
 #include "gfx/gl.h"
 #include "platform/log.h"
 
-#ifdef __EMSCRIPTEN__
-#define NW_GL_NEEDED "WebGL 2 is required"
-#else
-#define NW_GL_NEEDED "OpenGL 3.3 is required"
-#endif
-
 static bool nw_platform_debug;
+static bool nw_platform_lose;
 
 static void nw_platform_fail(const char *what)
 {
@@ -79,6 +74,26 @@ static void NW_GLAPI nw_platform_gl_message(GLenum source, GLenum type, GLuint i
     }
 }
 
+static void nw_platform_gl_output(void)
+{
+    if (!nw_platform_debug) {
+        return;
+    }
+    PFN_nw_glDebugMessageCallback callback =
+        (PFN_nw_glDebugMessageCallback)SDL_GL_GetProcAddress("glDebugMessageCallback");
+    if (!callback) {
+        callback = (PFN_nw_glDebugMessageCallback)SDL_GL_GetProcAddress("glDebugMessageCallbackARB");
+    }
+    if (callback) {
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glEnable(GL_DEBUG_OUTPUT);
+        callback(nw_platform_gl_message, NULL);
+        nw_log_info(NW_LOG_GL, "debug output on");
+    } else {
+        nw_log_warn(NW_LOG_GL, "the driver has no debug output (KHR_debug, ARB_debug_output)");
+    }
+}
+
 #ifndef SDL_PLATFORM_WINDOWS
 extern const unsigned char nw_icon_png[];
 extern const size_t nw_icon_png_size;
@@ -104,14 +119,7 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
         return false;
     }
 
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-#ifdef __EMSCRIPTEN__
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-#else
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#endif
+    nw_gl_attributes();
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
@@ -130,7 +138,9 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
 
     p->gl = SDL_GL_CreateContext(p->window);
     if (!p->gl) {
-        nw_platform_fail(NW_GL_NEEDED);
+        char what[64];
+        SDL_snprintf(what, sizeof(what), "%s is required", nw_gl_name());
+        nw_platform_fail(what);
         nw_platform_shutdown(p);
         return false;
     }
@@ -142,7 +152,7 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
     }
 
     SDL_GL_SetSwapInterval(1);
-    nw_log_info(NW_LOG_GL, "OpenGL %s (%s, %s), GLSL %s", (const char *)glGetString(GL_VERSION),
+    nw_log_info(NW_LOG_GL, "%s%s (%s, %s), GLSL %s", nw_gl_es() ? "" : "OpenGL ", (const char *)glGetString(GL_VERSION),
                 (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VENDOR),
                 (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION));
     GLint samples = 0;
@@ -150,22 +160,34 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
     if (samples > 0) {
         nw_log_info(NW_LOG_GL, "OpenGL window: %d samples, antialiasing forced by the driver", samples);
     }
-    if (nw_platform_debug) {
-        PFN_nw_glDebugMessageCallback callback =
-            (PFN_nw_glDebugMessageCallback)SDL_GL_GetProcAddress("glDebugMessageCallback");
-        if (!callback) {
-            callback = (PFN_nw_glDebugMessageCallback)SDL_GL_GetProcAddress("glDebugMessageCallbackARB");
-        }
-        if (callback) {
-            glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
-            glEnable(GL_DEBUG_OUTPUT);
-            callback(nw_platform_gl_message, NULL);
-            nw_log_info(NW_LOG_GL, "debug output on");
-        } else {
-            nw_log_warn(NW_LOG_GL, "the driver has no debug output (KHR_debug, ARB_debug_output)");
-        }
-    }
+    nw_platform_gl_output();
     return true;
+}
+
+bool nw_platform_gl_restore(NwPlatform *p)
+{
+    if (nw_platform_lose) {
+        int interval = 1;
+        nw_platform_lose = false;
+        SDL_GL_GetSwapInterval(&interval);
+        SDL_GL_DestroyContext(p->gl);
+        p->gl = SDL_GL_CreateContext(p->window);
+        SDL_GL_SetSwapInterval(interval);
+    } else {
+        p->gl = SDL_GL_GetCurrentContext();
+    }
+    if (!p->gl || !nw_gl_load()) {
+        return false;
+    }
+    nw_platform_gl_output();
+    return true;
+}
+
+void nw_platform_gl_lose(void *user)
+{
+    (void)user;
+    SDL_Event e = { .type = SDL_EVENT_RENDER_DEVICE_RESET };
+    nw_platform_lose = SDL_PushEvent(&e);
 }
 
 void nw_platform_shutdown(NwPlatform *p)

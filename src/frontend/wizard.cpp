@@ -145,6 +145,11 @@ NwWizard *nw_wizard_create(SDL_Window *window, const char *root)
     return w;
 }
 
+void nw_wizard_restore(NwWizard *w)
+{
+    w->shot = 0;
+}
+
 void nw_wizard_destroy(NwWizard *w)
 {
     if (!w) {

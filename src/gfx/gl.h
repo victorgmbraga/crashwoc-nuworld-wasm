@@ -15,8 +15,6 @@
 /* WebGL 2, called without the pointers: OpenGL ES 3.0. */
 #include "web/glcache.h"
 
-#define GL_LINE 0x1B01
-#define GL_FILL 0x1B02
 #define GL_DEBUG_OUTPUT 0x92E0
 #define GL_DEBUG_OUTPUT_SYNCHRONOUS 0x8242
 #define GL_DEBUG_TYPE_ERROR 0x824C
@@ -24,33 +22,7 @@
 #define GL_DEBUG_SEVERITY_HIGH 0x9146
 #define GL_DEBUG_SEVERITY_MEDIUM 0x9147
 #define GL_DEBUG_SEVERITY_NOTIFICATION 0x826B
-
-#define NW_GLSL_HEADER \
-    "#version 300 es\n" \
-    "precision highp float;\n" \
-    "precision highp int;\n" \
-    "precision highp sampler2D;\n" \
-    "precision highp usampler2D;\n" \
-    "#define arrayf sampler2D\n" \
-    "#define nw_texel(a, i) texelFetch(a, ivec2((i) & 1023, (i) >> 10), 0)\n"
-
-static inline void glClearDepth(double depth)
-{
-    glClearDepthf((GLfloat)depth);
-}
-
-/* No wireframe. */
-static inline void glPolygonMode(GLenum face, GLenum mode)
-{
-    (void)face;
-    (void)mode;
-}
 #else
-#define NW_GLSL_HEADER \
-    "#version 330 core\n" \
-    "#define arrayf samplerBuffer\n" \
-    "#define nw_texel(a, i) texelFetch(a, i)\n"
-
 typedef unsigned int GLenum;
 typedef unsigned int GLbitfield;
 typedef unsigned int GLuint;
@@ -100,6 +72,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_SHORT 0x1402
 #define GL_UNSIGNED_SHORT 0x1403
 #define GL_UNSIGNED_INT 0x1405
+#define GL_RED 0x1903
 #define GL_RGBA 0x1908
 #define GL_FLOAT 0x1406
 #define GL_LINE 0x1B01
@@ -156,6 +129,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_RED_INTEGER 0x8D94
 #define GL_RGBA_INTEGER 0x8D99
 #define GL_TEXTURE_BUFFER 0x8C2A
+#define GL_MAX_TEXTURE_BUFFER_SIZE 0x8C2B
 #define GL_RGBA32F 0x8814
 #define GL_R32F 0x822E
 
@@ -165,7 +139,6 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glClearColor, (GLfloat r, GLfloat g, GLfloat b, GLfloat a)) \
     X(void, glViewport, (GLint x, GLint y, GLsizei w, GLsizei h)) \
     X(void, glScissor, (GLint x, GLint y, GLsizei w, GLsizei h)) \
-    X(void, glClearDepth, (GLdouble depth)) \
     X(const GLubyte *, glGetString, (GLenum name)) \
     X(GLenum, glGetError, (void)) \
     X(void, glGetIntegerv, (GLenum pname, GLint *data)) \
@@ -180,7 +153,6 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glClearStencil, (GLint s)) \
     X(void, glBlendFuncSeparate, (GLenum srgb, GLenum drgb, GLenum salpha, GLenum dalpha)) \
     X(void, glBlendEquationSeparate, (GLenum rgb, GLenum alpha)) \
-    X(void, glPolygonMode, (GLenum face, GLenum mode)) \
     X(void, glPixelStorei, (GLenum pname, GLint param)) \
     X(void, glReadPixels, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void *data)) \
     X(void, glGenTextures, (GLsizei n, GLuint *textures)) \
@@ -261,7 +233,6 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glClearColor nw_glClearColor
 #define glViewport nw_glViewport
 #define glScissor nw_glScissor
-#define glClearDepth nw_glClearDepth
 #define glGetString nw_glGetString
 #define glGetError nw_glGetError
 #define glGetIntegerv nw_glGetIntegerv
@@ -276,7 +247,6 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glClearStencil nw_glClearStencil
 #define glBlendFuncSeparate nw_glBlendFuncSeparate
 #define glBlendEquationSeparate nw_glBlendEquationSeparate
-#define glPolygonMode nw_glPolygonMode
 #define glPixelStorei nw_glPixelStorei
 #define glReadPixels nw_glReadPixels
 #define glGenTextures nw_glGenTextures
@@ -341,19 +311,27 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glBlitFramebuffer nw_glBlitFramebuffer
 #endif
 
-/* An array the shaders read with nw_texel(): a buffer texture, in WebGL 2 (which has none) a 2D one, its rows full. */
-#define NW_GL_ARRAY_WIDTH 1024
-typedef struct NwGlArray {
-    GLuint buf, tex; /* buf 0 in WebGL 2 */
-    GLsizei rows;
-} NwGlArray;
+typedef enum NwGlDialect {
+    NW_GL_33, /* OpenGL 3.3 core: Windows, Linux */
+    NW_GL_41, /* OpenGL 4.1 core: macOS */
+    NW_GL_ES, /* OpenGL ES 3.2: Android; WebGL 2, which is ES 3.0: browsers */
+    NW_GL_DIALECTS
+} NwGlDialect;
 
-/* On the active texture unit, whose binding it stays; format GL_RGBA32F or GL_R32F, count texels. */
-void nw_gl_array_upload(NwGlArray *a, GLenum format, const void *data, size_t count, GLenum usage);
-void nw_gl_array_bind(const NwGlArray *a);
-void nw_gl_array_free(NwGlArray *a);
-
-/* Needs a current GL context. */
+/* The system's own unless set before the window is made. */
+void nw_gl_set_dialect(NwGlDialect dialect);
+/* "3.3", "4.1" or "es". */
+bool nw_gl_parse_dialect(const char *text, NwGlDialect *dialect);
+bool nw_gl_es(void);
+const char *nw_gl_name(void);
+/* SDL's context attributes for the dialect, before the window is made. */
+void nw_gl_attributes(void);
+/* A shader's first lines: its version and, in ES, the precisions. */
+const char *nw_gl_glsl(void);
+/* Needs a current GL context of the dialect. */
 bool nw_gl_load(void);
+void nw_gl_clear_depth(double depth);
+/* Triangles as their edges; ES has only filled ones. */
+void nw_gl_wireframe(bool on);
 
 #endif

@@ -397,11 +397,9 @@ bool nw_debug_init(NwPlatform *p, const char *data_root)
     return true;
 }
 
-void nw_debug_restore(void)
+bool nw_debug_restore(void)
 {
-    if (nw_debug.init) {
-        nw_ui_restore();
-    }
+    return !nw_debug.init || nw_ui_restore();
 }
 
 void nw_debug_shutdown(void)

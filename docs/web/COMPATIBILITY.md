@@ -23,7 +23,7 @@ Everything under *Not tested* is expected to work or not, and nothing more.
 | Resize; stands still in a hidden tab | yes | yes | - |
 | Full screen | yes | yes | - |
 | Lost WebGL context comes back | yes | not run: the test cannot reach it | - |
-| Pixels against the desktop | 30 frames, 5 levels: 0 differ | 15 frames, 3 levels: 0 differ (before the last optimisations) | - |
+| Pixels against the desktop | 45 frames, 3 levels: jungle and the hub the same, castle within 0.001 % | 30 frames, castle and jungle: the same as Chromium | - |
 | Five and ten minutes of play | yes | not run | - |
 
 Added on 2026-12-23, with a real 444 MB image. It has four damaged files, for which the page refused it then; the runs below used a private
@@ -54,7 +54,7 @@ The game itself, WebAssembly against the desktop build:
   game's rounding; it computes it on the main thread, which rounds to nearest, so jumps can differ in the last bit.
 - 37 levels run; water, western and snow_b stop on the damaged files.
 
-Desktop: the Linux build passes 93 of 93 tests after the changes. Windows builds and passes its tests on
+Desktop: the Linux build passes 94 of 94 tests after the changes. Windows builds and passes its tests on
 GitHub (2026-12-22, before the packed files); the game was not run there.
 
 ## Not tested

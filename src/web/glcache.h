@@ -7,6 +7,8 @@
 
 /* After anything else changed the context's state (Dear ImGui), or the context is new. */
 void nw_glc_forget(void);
+/* In a new context, whose programs are other ones too. */
+void nw_glc_reset(void);
 
 void nw_glc_enable(GLenum cap, GLboolean on);
 void nw_glc_depth_func(GLenum func);

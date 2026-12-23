@@ -380,6 +380,13 @@ if(NUWORLD_TESTS)
   target_link_libraries(nuworld_test_particle_gl PRIVATE nuworld_gfx)
   add_test(NAME particle-gl COMMAND nuworld_test_particle_gl)
   set_tests_properties(particle-gl PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(nuworld_test_gl_dialects tests/c/test_gl_dialects.c src/frontend/debug.cpp src/frontend/ui.cpp
+    src/gfx/backend.c src/gfx/gl.c src/gfx/vu.c src/platform/platform.c)
+  target_compile_options(nuworld_test_gl_dialects PRIVATE -Wall -Wextra
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+  target_link_libraries(nuworld_test_gl_dialects PRIVATE nuworld_frontend nuworld_gfx nuworld_imgui nuworld_fonts)
+  add_test(NAME gl-dialects COMMAND nuworld_test_gl_dialects ${CMAKE_CURRENT_BINARY_DIR}/test-gl-dialects)
+  set_tests_properties(gl-dialects PROPERTIES SKIP_RETURN_CODE 77)
   endif()
   add_executable(nuworld_test_settings tests/c/test_settings.c)
   target_compile_options(nuworld_test_settings PRIVATE -Wall -Wextra)

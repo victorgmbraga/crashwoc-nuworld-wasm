@@ -116,9 +116,7 @@ int main(int argc, char **argv)
     if (started) {
         float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
         scale = scale > 0.0f ? scale : 1.0f;
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        nw_gl_attributes();
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
         platform.window = SDL_CreateWindow(NW_UPDATER_TITLE, (int)(NW_UPDATER_WIDTH * scale),
                                            (int)(NW_UPDATER_HEIGHT * scale),
