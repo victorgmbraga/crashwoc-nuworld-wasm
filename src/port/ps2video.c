@@ -369,13 +369,21 @@ void tbslotReset(TbSet *set, int slot)
     set->values[slot][current ? 0 : 1] = 0;
 }
 
+#define NW_LATE_TRY 45 /* late frames from one try to the next: 1.5 s */
+
 int tbslotLastValue(TbSet *set, int slot)
 {
 #ifdef NW_GL21
     /* The game's step asks how long its last frames took, and when it is under a field for frames that all came late, it
      * no longer makes up for them: slow motion. Here a frame can be late for the other threads' work, not only its own. */
     if (!set) {
-        return SDL_MAX_SINT32;
+        /* Two steps a frame can alone be what makes the frames late, so now and then one frame takes a single step: when
+         * it is in time the game stays at a step a field, else it lost one field. It asks slot 0, then slot 1. */
+        static int late;
+        if ((slot & 0xF) == 0) {
+            late = (late + 1) % NW_LATE_TRY;
+        }
+        return late ? SDL_MAX_SINT32 : 0;
     }
 #endif
     set = set ? set : nw_tb_main_set;

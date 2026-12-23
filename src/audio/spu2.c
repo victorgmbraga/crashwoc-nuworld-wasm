@@ -28,6 +28,19 @@ static const int16_t nw_spu2_fir[NW_SPU2_FIR_TAPS] = {
     10246, 0, -2960, 0, 1332, 0, -616, 0, 266, 0, -103, 0, 35, 0, -10, 0, 2, 0, -1,
 };
 
+/* The filter's weights as each use scales them */
+static int16_t nw_spu2_fir_by[2][NW_SPU2_FIR_TAPS];
+
+static void nw_spu2_fir_scale(void)
+{
+    for (int by = 0; by < 2; by++) {
+        for (unsigned i = 0; i < NW_SPU2_FIR_TAPS; i++) {
+            int32_t k = nw_spu2_fir[i] * (by + 1);
+            nw_spu2_fir_by[by][i] = (int16_t)(k > 0x7fff ? 0x7fff : k);
+        }
+    }
+}
+
 /* The reverb's address registers (in words) and volumes, each in register order. */
 enum {
     NW_REVB_APF1_SIZE, NW_REVB_APF2_SIZE, NW_REVB_SAME_L_DST, NW_REVB_SAME_R_DST, NW_REVB_COMB1_L_SRC,
@@ -121,6 +134,7 @@ static unsigned nw_spu2_reg(uint16_t entry)
 void nw_spu2_init(void)
 {
     memset(&spu, 0, sizeof(spu));
+    nw_spu2_fir_scale();
     memset(nw_spu2_fade, 0, sizeof(nw_spu2_fade));
     for (int c = 0; c < 2; c++) {
         uint32_t *sw = spu.core[c].sw;
@@ -400,6 +414,9 @@ static void nw_spu2_stop(NwSpu2Voice *v)
 /* At the start of a sample, KOFF releases, then KON starts from SSA with the envelope at 0. */
 static void nw_spu2_keys(NwSpu2Core *c)
 {
+    if (!(c->key_on | c->key_off)) {
+        return;
+    }
     for (unsigned i = 0; i < NW_SPU2_VOICES; i++) {
         NwSpu2Voice *v = &c->voice[i];
         if ((c->key_off >> i & 1) && v->phase != NW_ADSR_STOPPED) {
@@ -586,6 +603,8 @@ static void nw_spu2_voices(int32_t dry[2][2], int32_t wet[2][2], bool mix)
     for (int c = 0; c < 2; c++) {
         NwSpu2Core *core = &spu.core[c];
         const uint32_t *sw = core->sw;
+        uint32_t dry_l = sw[nw_spu2_reg(NW_SD_S_VMIXL)], dry_r = sw[nw_spu2_reg(NW_SD_S_VMIXR)];
+        uint32_t wet_l = sw[nw_spu2_reg(NW_SD_S_VMIXEL)], wet_r = sw[nw_spu2_reg(NW_SD_S_VMIXER)];
         for (unsigned i = 0; i < NW_SPU2_VOICES; i++) {
             NwSpu2Voice *v = &core->voice[i];
             for (int s = 0; s < 2; s++) {
@@ -607,10 +626,10 @@ static void nw_spu2_voices(int32_t dry[2][2], int32_t wet[2][2], bool mix)
                     value = nw_spu2_faded(f, value);
                 }
                 int32_t l = (value * v->vol[0]) >> 15, r = (value * v->vol[1]) >> 15;
-                dry[c][0] += sw[nw_spu2_reg(NW_SD_S_VMIXL)] >> i & 1 ? l : 0;
-                dry[c][1] += sw[nw_spu2_reg(NW_SD_S_VMIXR)] >> i & 1 ? r : 0;
-                wet[c][0] += sw[nw_spu2_reg(NW_SD_S_VMIXEL)] >> i & 1 ? l : 0;
-                wet[c][1] += sw[nw_spu2_reg(NW_SD_S_VMIXER)] >> i & 1 ? r : 0;
+                dry[c][0] += dry_l >> i & 1 ? l : 0;
+                dry[c][1] += dry_r >> i & 1 ? r : 0;
+                wet[c][0] += wet_l >> i & 1 ? l : 0;
+                wet[c][1] += wet_r >> i & 1 ? r : 0;
             }
             uint32_t pitch = v->param[nw_spu2_reg(NW_SD_VP_PITCH)];
             v->sp += pitch < 0x3fff ? pitch : 0x3fff;
@@ -638,20 +657,31 @@ static int32_t nw_spu2_mul(int32_t x, int32_t y)
     return (int32_t)((uint32_t)x * (uint32_t)y) >> 15;
 }
 
-/* A reverb address: offset words past the area's start, which moves a word every other sample (RevbGetIndexer). */
-static uint32_t nw_spu2_revb_at(const NwSpu2Core *c, uint32_t offset)
+/* The reverb's work area, which moves a word every other sample (RevbGetIndexer) */
+typedef struct {
+    uint32_t start, size, move, at; /* at: move % size */
+} NwRevbArea;
+
+/* A reverb address: offset words past the area's start. */
+static inline uint32_t nw_spu2_revb_at(const NwRevbArea *w, uint32_t offset)
 {
-    uint32_t start = nw_spu2_esa(c), end = nw_spu2_eea(c);
-    return (start + ((nw_spu2_clock.ticks >> 1) + offset) % (end - start + 1)) & NW_SPU2_WORD_MASK;
+    uint32_t at;
+    if (offset < w->size && w->move <= UINT32_MAX - offset) {
+        at = w->at + offset; /* the common case, without a division */
+        at -= at >= w->size ? w->size : 0;
+    } else {
+        at = (w->move + offset) % w->size;
+    }
+    return (w->start + at) & NW_SPU2_WORD_MASK;
 }
 
 static int32_t nw_spu2_filter(const int16_t *ring, unsigned pos, int scale)
 {
     const int16_t *x = ring + ((pos - NW_SPU2_FIR_TAPS) & (NW_SPU2_FIR_RING - 1));
+    const int16_t *k = nw_spu2_fir_by[scale - 1];
     int32_t out = 0;
     for (unsigned i = 0; i < NW_SPU2_FIR_TAPS; i++) {
-        int32_t k = nw_spu2_fir[i] * scale;
-        out += x[i] * (k > 0x7fff ? 0x7fff : k);
+        out += x[i] * k[i];
     }
     return nw_spu2_clamp(out >> 15);
 }
@@ -668,19 +698,22 @@ static void nw_spu2_reverb(NwSpu2Core *c, const int32_t in[2], int32_t out[2])
         c->revb_down[s][pos] = c->revb_down[s][pos | NW_SPU2_FIR_RING] = (int16_t)nw_spu2_clamp(in[s]);
     }
 
+    NwRevbArea w = { .start = nw_spu2_esa(c), .move = nw_spu2_clock.ticks >> 1 };
+    w.size = nw_spu2_eea(c) - w.start + 1;
+    w.at = w.move % w.size;
     const uint32_t *a = c->revb_addr;
     const int16_t *vol = c->revb_vol;
     int r = nw_spu2_clock.ticks & 1;
-    uint32_t same_src = nw_spu2_revb_at(c, a[NW_REVB_SAME_L_SRC + r]);
-    uint32_t same_dst = nw_spu2_revb_at(c, a[NW_REVB_SAME_L_DST + r]);
-    uint32_t same_prv = nw_spu2_revb_at(c, a[NW_REVB_SAME_L_DST + r] - 1);
-    uint32_t diff_src = nw_spu2_revb_at(c, a[NW_REVB_DIFF_R_SRC - r]); /* the other side's */
-    uint32_t diff_dst = nw_spu2_revb_at(c, a[NW_REVB_DIFF_L_DST + r]);
-    uint32_t diff_prv = nw_spu2_revb_at(c, a[NW_REVB_DIFF_L_DST + r] - 1);
-    uint32_t apf1_dst = nw_spu2_revb_at(c, a[NW_REVB_APF1_L_DST + r]);
-    uint32_t apf1_src = nw_spu2_revb_at(c, a[NW_REVB_APF1_L_DST + r] - a[NW_REVB_APF1_SIZE]);
-    uint32_t apf2_dst = nw_spu2_revb_at(c, a[NW_REVB_APF2_L_DST + r]);
-    uint32_t apf2_src = nw_spu2_revb_at(c, a[NW_REVB_APF2_L_DST + r] - a[NW_REVB_APF2_SIZE]);
+    uint32_t same_src = nw_spu2_revb_at(&w, a[NW_REVB_SAME_L_SRC + r]);
+    uint32_t same_dst = nw_spu2_revb_at(&w, a[NW_REVB_SAME_L_DST + r]);
+    uint32_t same_prv = nw_spu2_revb_at(&w, a[NW_REVB_SAME_L_DST + r] - 1);
+    uint32_t diff_src = nw_spu2_revb_at(&w, a[NW_REVB_DIFF_R_SRC - r]); /* the other side's */
+    uint32_t diff_dst = nw_spu2_revb_at(&w, a[NW_REVB_DIFF_L_DST + r]);
+    uint32_t diff_prv = nw_spu2_revb_at(&w, a[NW_REVB_DIFF_L_DST + r] - 1);
+    uint32_t apf1_dst = nw_spu2_revb_at(&w, a[NW_REVB_APF1_L_DST + r]);
+    uint32_t apf1_src = nw_spu2_revb_at(&w, a[NW_REVB_APF1_L_DST + r] - a[NW_REVB_APF1_SIZE]);
+    uint32_t apf2_dst = nw_spu2_revb_at(&w, a[NW_REVB_APF2_L_DST + r]);
+    uint32_t apf2_src = nw_spu2_revb_at(&w, a[NW_REVB_APF2_L_DST + r] - a[NW_REVB_APF2_SIZE]);
 
     int32_t x = nw_spu2_mul(vol[NW_REVB_IN_COEF_L + r], nw_spu2_filter(c->revb_down[r], pos, 1));
     int32_t same = nw_spu2_mul(vol[NW_REVB_IIR_VOL], x + nw_spu2_mul(vol[NW_REVB_WALL_VOL], nw_spu2_word(same_src)) -
@@ -689,10 +722,10 @@ static void nw_spu2_reverb(NwSpu2Core *c, const int32_t in[2], int32_t out[2])
     int32_t diff = nw_spu2_mul(vol[NW_REVB_IIR_VOL], x + nw_spu2_mul(vol[NW_REVB_WALL_VOL], nw_spu2_word(diff_src)) -
                                                          nw_spu2_word(diff_prv)) +
                    nw_spu2_word(diff_prv);
-    int32_t y = nw_spu2_mul(vol[NW_REVB_COMB1_VOL], nw_spu2_word(nw_spu2_revb_at(c, a[NW_REVB_COMB1_L_SRC + r]))) +
-                nw_spu2_mul(vol[NW_REVB_COMB2_VOL], nw_spu2_word(nw_spu2_revb_at(c, a[NW_REVB_COMB2_L_SRC + r]))) +
-                nw_spu2_mul(vol[NW_REVB_COMB3_VOL], nw_spu2_word(nw_spu2_revb_at(c, a[NW_REVB_COMB3_L_SRC + r]))) +
-                nw_spu2_mul(vol[NW_REVB_COMB4_VOL], nw_spu2_word(nw_spu2_revb_at(c, a[NW_REVB_COMB4_L_SRC + r])));
+    int32_t y = nw_spu2_mul(vol[NW_REVB_COMB1_VOL], nw_spu2_word(nw_spu2_revb_at(&w, a[NW_REVB_COMB1_L_SRC + r]))) +
+                nw_spu2_mul(vol[NW_REVB_COMB2_VOL], nw_spu2_word(nw_spu2_revb_at(&w, a[NW_REVB_COMB2_L_SRC + r]))) +
+                nw_spu2_mul(vol[NW_REVB_COMB3_VOL], nw_spu2_word(nw_spu2_revb_at(&w, a[NW_REVB_COMB3_L_SRC + r]))) +
+                nw_spu2_mul(vol[NW_REVB_COMB4_VOL], nw_spu2_word(nw_spu2_revb_at(&w, a[NW_REVB_COMB4_L_SRC + r])));
     int32_t apf1 = y - nw_spu2_mul(vol[NW_REVB_APF1_VOL], nw_spu2_word(apf1_src));
     y = nw_spu2_word(apf1_src) + nw_spu2_mul(vol[NW_REVB_APF1_VOL], apf1);
     int32_t apf2 = y - nw_spu2_mul(vol[NW_REVB_APF2_VOL], nw_spu2_word(apf2_src));

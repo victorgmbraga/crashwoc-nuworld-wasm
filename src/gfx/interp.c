@@ -291,10 +291,17 @@ static NwGroup *nw_group_add(NwFrame *f, uint64_t base)
     return &f->groups[h];
 }
 
+static SDL_AtomicInt nw_interp_unused;
+
+void nw_interp_use(bool on)
+{
+    SDL_SetAtomicInt(&nw_interp_unused, !on);
+}
+
 static uint32_t nw_interp_object(const void *src, const void *obj, const void *pose, float radius)
 {
     NwFrame *f = &nw_ik.now;
-    if (!pose || !nw_grow((void **)&f->objs, &f->cap, f->n + 1, sizeof(*f->objs))) {
+    if (!pose || SDL_GetAtomicInt(&nw_interp_unused) || !nw_grow((void **)&f->objs, &f->cap, f->n + 1, sizeof(*f->objs))) {
         return 0;
     }
     NwObj *o = &f->objs[f->n];

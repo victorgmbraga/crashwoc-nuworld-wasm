@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <SDL3/SDL.h>
@@ -267,6 +268,32 @@ int nw_wide_anim(struct nuinstance_s *inst, int test)
         }
     }
     return 1;
+}
+
+/* The visibility data only knows retail's 4:3 picture. What it hides there stays hidden, since something covers it;
+ * what lies wholly in the widening is drawn, as the data says nothing of it. */
+static const struct nuinstance_s *nw_wide_hidden;
+static int nw_wide_is_hidden;
+
+int nw_wide_pvs(const struct nuinstance_s *inst, int test)
+{
+    nw_wide_hidden = !test && nw_wide.pvs_all ? inst : NULL;
+    return test || nw_wide.pvs_all;
+}
+
+void nw_wide_clip_mtx(const struct numtx_s *wm)
+{
+    nw_wide_is_hidden = wm && nw_wide_hidden &&
+                        (wm == &nw_wide_hidden->mtx || (nw_wide_hidden->anim && wm == &nw_wide_hidden->anim->mtx));
+}
+
+int nw_wide_unseen(int retail_visible)
+{
+    static int all = -1;
+    if (all < 0) {
+        all = getenv("NW_PVS_ALL") != NULL; /* measuring: draw everything the wider view holds */
+    }
+    return nw_wide_is_hidden && retail_visible && !all;
 }
 
 static int nw_wide_tests, nw_wide_retail;

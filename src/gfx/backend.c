@@ -16,6 +16,7 @@
 #include "gfx/gl.h"
 #include "gfx/interp.h"
 #include "gfx/vu.h"
+#include "platform/audio.h"
 #include "platform/crash.h"
 #include "platform/log.h"
 #include "platform/paths.h"
@@ -29,6 +30,7 @@ typedef struct NwBeSurf {
     int32_t addr; /* NW_SURF_BACK, NW_SURF_FRONT, a GS address, 0 for the targets the port does not draw */
     int tw, th;   /* GS pixels */
     int n;
+    float nx, ny; /* pixels to a GS pixel: n, but for nw_be_whole */
     GLuint tex, depth, fbo;
     GLuint ms_fbo, ms_col, ms_depth; /* MSAA: where the draws go, resolved into tex and depth before a read */
     int ms_w, ms_h, samples;
@@ -66,6 +68,7 @@ static struct {
     uint32_t nheld;
     bool flushing;
     int scale;
+    float nx, ny;
     int samples;
     GLint max_tex;      /* GL_MAX_TEXTURE_SIZE */
     GLint max_samples;  /* GL_MAX_SAMPLES */
@@ -84,6 +87,17 @@ static struct {
     GLuint pose_vbo;
     int front_reads; /* frames the front buffer is still copied for; -1: always */
 } nw_be;
+
+/* Where GS column x, and GS row y from the bottom, start. */
+static int nw_be_col(const NwBeSurf *s, int x)
+{
+    return (int)((float)x * s->nx + 0.5f);
+}
+
+static int nw_be_row(const NwBeSurf *s, int y)
+{
+    return (int)((float)y * s->ny + 0.5f);
+}
 
 /* Where the ordering tables' indices go up: the element binding is a vertex array's, and a core context has none to begin
  * with. WebGL has a default one, and keeps a buffer that was bound elsewhere from ever holding indices. */
@@ -106,11 +120,11 @@ bool nw_backend_save(const char *path)
     SDL_Surface *shot = NULL;
     if (!back) {
         SDL_SetError("nothing drawn yet");
-    } else if ((shot = SDL_CreateSurface(nw_be.shown_w * back->n, nw_be.shown_h * back->n, SDL_PIXELFORMAT_RGBX32))) {
+    } else if ((shot = SDL_CreateSurface(nw_be_col(back, nw_be.shown_w), nw_be_row(back, nw_be.shown_h), SDL_PIXELFORMAT_RGBX32))) {
         nw_be_resolve(back);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, back->fbo);
         for (int y = 0; y < shot->h; y++) {
-            glReadPixels(0, back->th * back->n - 1 - y, shot->w, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+            glReadPixels(0, nw_be_row(back, back->th) - 1 - y, shot->w, 1, GL_RGBA, GL_UNSIGNED_BYTE,
                          (uint8_t *)shot->pixels + (size_t)y * (size_t)shot->pitch);
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -293,7 +307,7 @@ static void nw_be_resolve(NwBeSurf *s)
     if (!s->dirty) {
         return;
     }
-    int w = s->tw * s->n, h = s->th * s->n;
+    int w = nw_be_col(s, s->tw), h = nw_be_row(s, s->th);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, s->ms_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
@@ -305,7 +319,7 @@ static void nw_be_resolve(NwBeSurf *s)
 /* s's multisampled buffers, black, under its own Z or shared's (the back buffer's); leaves them bound. */
 static void nw_be_ms(NwBeSurf *s, const NwBeSurf *shared)
 {
-    int w = s->tw * s->n, h = s->th * s->n;
+    int w = nw_be_col(s, s->tw), h = nw_be_row(s, s->th);
     if (!s->ms_fbo) {
         glGenFramebuffers(1, &s->ms_fbo);
         glGenRenderbuffers(1, &s->ms_col);
@@ -590,11 +604,13 @@ bool nw_backend_restore(void)
 static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
 {
     int n = nw_be.scale;
-    if (s->tw != tw || s->th != th || s->n != n) {
+    float nx = nw_be.nx, ny = nw_be.ny;
+    int w = (int)((float)tw * nx + 0.5f), h = (int)((float)th * ny + 0.5f);
+    if (s->tw != tw || s->th != th || s->n != n || s->nx != nx || s->ny != ny) {
         nw_be_resolve(s);
     }
     NwBeSurf old = *s;
-    bool rescale = s->fbo && s->tw == tw && s->th == th && s->n != n;
+    bool rescale = s->fbo && s->tw == tw && s->th == th && (s->n != n || s->nx != nx || s->ny != ny);
     old.ms_fbo = old.ms_col = old.ms_depth = 0; /* s keeps them, remade at its size when drawn */
     if (!s->fbo || rescale) {
         glGenFramebuffers(1, &s->fbo);
@@ -602,16 +618,16 @@ static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
         glGenTextures(1, &s->depth);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
-    if (s->tw != tw || s->th != th || s->n != n) {
+    if (s->tw != tw || s->th != th || s->n != n || s->nx != nx || s->ny != ny) {
         glActiveTexture(GL_TEXTURE0 + 2);
         glBindTexture(GL_TEXTURE_2D, s->tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tw * n, th * n, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
         glBindTexture(GL_TEXTURE_2D, s->depth);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, tw * n, th * n, 0, GL_DEPTH_STENCIL,
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
                      GL_UNSIGNED_INT_24_8, NULL);
         glActiveTexture(GL_TEXTURE0);
         nw_vu_unbound();
@@ -620,6 +636,8 @@ static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
         s->tw = tw;
         s->th = th;
         s->n = n;
+        s->nx = nx;
+        s->ny = ny;
         s->dirty = false;
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDepthMask(GL_TRUE);
@@ -627,7 +645,7 @@ static void nw_be_surf_make(NwBeSurf *s, int32_t addr, int tw, int th)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         if (rescale) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, old.fbo);
-            glBlitFramebuffer(0, 0, tw * old.n, th * old.n, 0, 0, tw * n, th * n, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            glBlitFramebuffer(0, 0, nw_be_col(&old, tw), nw_be_row(&old, th), 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
             nw_be_surf_free(&old);
             glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
         }
@@ -655,7 +673,7 @@ static void nw_be_bind(NwBeSurf *s, int width, int height)
 {
     glBindFramebuffer(GL_FRAMEBUFFER, nw_be_fbo(s));
     s->dirty |= s->ms;
-    glViewport(0, (s->th - height) * s->n, width * s->n, height * s->n);
+    glViewport(0, nw_be_row(s, s->th - height), nw_be_col(s, width), nw_be_row(s, s->th) - nw_be_row(s, s->th - height));
     nw_be.target = s;
     nw_be.width = width;
     nw_be.height = height;
@@ -680,7 +698,7 @@ static void nw_be_target(const NwCmd *c)
     NwBeSurf *s = nw_be_surf(surf.addr, surf.tw, surf.th);
     if (s) {
         bool shared =
-            c->target.zback && back && back != s && back->tw == s->tw && back->th == s->th && back->n == s->n;
+            c->target.zback && back && back != s && back->tw == s->tw && back->th == s->th && back->n == s->n && back->nx == s->nx && back->ny == s->ny;
         bool ms = s == back ? nw_be.samples > 1 : shared && back->ms && s->addr != NW_SURF_FRONT;
         if (!ms) {
             nw_be_resolve(s);
@@ -720,7 +738,7 @@ static const NwVuTexture *nw_be_surf_tex(const NwSurf *surf, bool tcc)
     if (s == nw_be.target) {
         nw_be_surf_make(&nw_be.copy, 0, s->tw, s->th);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, nw_be_fbo(s));
-        glBlitFramebuffer(0, 0, s->tw * s->n, s->th * s->n, 0, 0, s->tw * s->n, s->th * s->n, GL_COLOR_BUFFER_BIT,
+        glBlitFramebuffer(0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), 0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), GL_COLOR_BUFFER_BIT,
                           GL_NEAREST);
         glBindFramebuffer(GL_FRAMEBUFFER, nw_be_fbo(s));
         nw_be.copy_of = s;
@@ -739,7 +757,7 @@ static const NwVuTexture *nw_be_dst(void)
     NwBeSurf *s = nw_be.target;
     nw_be_surf_make(&nw_be.copy, 0, s->tw, s->th);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, nw_be_fbo(s));
-    glBlitFramebuffer(0, 0, s->tw * s->n, s->th * s->n, 0, 0, s->tw * s->n, s->th * s->n, GL_COLOR_BUFFER_BIT,
+    glBlitFramebuffer(0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), 0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), GL_COLOR_BUFFER_BIT,
                       GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, nw_be_fbo(s));
     nw_be.copy_of = s;
@@ -754,7 +772,7 @@ static const NwVuZClut *nw_be_zclut(const NwZClut *z)
     NwBeSurf *s = nw_be.target;
     nw_be_surf_make(&nw_be.zcopy, 0, s->tw, s->th);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, nw_be_fbo(s));
-    glBlitFramebuffer(0, 0, s->tw * s->n, s->th * s->n, 0, 0, s->tw * s->n, s->th * s->n, GL_DEPTH_BUFFER_BIT,
+    glBlitFramebuffer(0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), 0, 0, nw_be_col(s, s->tw), nw_be_row(s, s->th), GL_DEPTH_BUFFER_BIT,
                       GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, nw_be_fbo(s));
     glActiveTexture(GL_TEXTURE0 + 7);
@@ -837,9 +855,9 @@ static struct {
 static void nw_be_clear(const NwPacket *p, const NwCmd *c)
 {
     const int32_t *sc = p->views[c->view].scissor;
-    int n = nw_be.target->n;
     glEnable(GL_SCISSOR_TEST);
-    glScissor(sc[0] * n, (nw_be.target->th - 1 - sc[3]) * n, (sc[2] - sc[0] + 1) * n, (sc[3] - sc[1] + 1) * n);
+    int left = nw_be_col(nw_be.target, sc[0]), low = nw_be_row(nw_be.target, nw_be.target->th - 1 - sc[3]);
+    glScissor(left, low, nw_be_col(nw_be.target, sc[2] + 1) - left, nw_be_row(nw_be.target, nw_be.target->th - sc[1]) - low);
     bool rgb = c->clear.mask & 1, z = c->clear.mask & 2;
     glColorMask(rgb, rgb, rgb, rgb && nw_be.alpha);
     glDepthMask(z);
@@ -975,8 +993,8 @@ static void nw_be_object(const NwPacket *p, const NwCmd *c, NwVuProgram program,
     const NwView *v = &p->views[c->view];
     nw_be_screen(v, nw_be.width, nw_be.height, screen);
     nw_vu1init(o, c->local, screen);
-    o->frag[0] = 16.0f / (float)nw_be.target->n;
-    o->frag[1] = -16.0f / (float)nw_be.target->n;
+    o->frag[0] = 16.0f / nw_be.target->nx;
+    o->frag[1] = -16.0f / nw_be.target->ny;
     o->frag[2] = (float)v->xyoffset[0] - 8.0f;
     o->frag[3] = (float)(nw_be.target->th * 16 + v->xyoffset[1]) - 8.0f;
 #ifdef NW_GL21 /* clip space to the same */
@@ -1956,8 +1974,8 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     }
     if (front) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, back->fbo);
-        glBlitFramebuffer(0, 0, back->tw * back->n, back->th * back->n, 0, 0, front->tw * front->n,
-                          front->th * front->n, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBlitFramebuffer(0, 0, nw_be_col(back, back->tw), nw_be_row(back, back->th), 0, 0, nw_be_col(front, front->tw),
+                          nw_be_row(front, front->th), GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
     nw_be.drawn = p->seq;
 }
@@ -2013,6 +2031,24 @@ static int nw_be_scale(int h, int bh, int tw, int th)
 }
 
 /* Shrinking more than 2x reads a mip level at least the window's size, as glGenerateMipmap averages.*/
+#ifdef NW_GL21
+/* At scale 1 the frame is drawn at the 360 or so rows that the picture has as whole square pixels, 2 x 2 at 1280 x 720:
+ * the GS's own 854 x 256 would be 1.5 x 2.8, some of its rows and columns twice as large as others. NW_PIXEL=0: the GS's. */
+static void nw_be_whole(int w, int h, int bw, int bh, int tw, int th)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = SDL_getenv("NW_PIXEL");
+        on = !e || SDL_strcmp(e, "0") != 0;
+    }
+    int k = SDL_max((h + 180) / 360, 1);
+    if (on && nw_be.scale == 1 && w >= bw / 2 && h >= bh) {
+        nw_be.nx = SDL_roundf((float)tw * (float)(w / k) / (float)bw) / (float)tw;
+        nw_be.ny = SDL_roundf((float)th * (float)(h / k) / (float)bh) / (float)th;
+    }
+}
+#endif
+
 static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, int h)
 {
     int n = back->n, level = 0;
@@ -2021,7 +2057,8 @@ static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, i
         level++;
     }
 #ifdef NW_GL21
-    GLint filter = w % (bw * n) || h % (bh * n) ? GL_LINEAR : GL_NEAREST; /* whole pixels stay sharp */
+    int cols = nw_be_col(back, bw), rows = nw_be_row(back, back->th) - nw_be_row(back, back->th - bh);
+    GLint filter = w % cols || h % rows ? GL_LINEAR : GL_NEAREST; /* whole pixels stay sharp */
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2033,7 +2070,8 @@ static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, i
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glUseProgram(nw_be.present_prog);
-    glUniform4f(nw_be.present_rect, 0.0f, 1.0f - (float)bh / (float)back->th, (float)bw / (float)back->tw, 1.0f);
+    glUniform4f(nw_be.present_rect, 0.0f, 1.0f - (float)rows / (float)nw_be_row(back, back->th),
+                (float)cols / (float)nw_be_col(back, back->tw), 1.0f);
     glBindVertexArray(nw_be.present_vao);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     return;
@@ -2106,11 +2144,12 @@ static void nw_be_perf(const NwPacket *p, uint64_t entered)
         since = now;
     } else if (now - since >= 5 * SDL_NS_PER_SECOND) {
         double s = (double)(now - since) / 1e9;
-        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds  pose %.2f ms %u verts  lotes %.2f ms %u desenhos %u verts\n",
+        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds  pose %.2f ms %u verts  lotes %.2f ms %u desenhos %u verts  som falhou %d\n",
                 frames / s, made / s, 100.0 * steps / (60.0 * s), (double)own / 1e6 / frames, (double)gpu / 1e6 / frames, (double)worst / 1e6, late,
                 packets ? cmds / packets : 0, (double)nw_be_pose_ns / 1e6 / SDL_max(packets, 1),
                 nw_be_pose_verts / SDL_max(packets, 1), (double)nw_be_batch_ns / 1e6 / SDL_max(packets, 1),
-                nw_be_batch_n / SDL_max(packets, 1), (uint32_t)(nw_be_batch_verts / SDL_max(packets, 1)));
+                nw_be_batch_n / SDL_max(packets, 1), (uint32_t)(nw_be_batch_verts / SDL_max(packets, 1)),
+                nw_audio_starved());
         nw_be_batch_ns = nw_be_batch_verts = 0;
         nw_be_batch_n = 0;
         nw_be_pose_ns = 0;
@@ -2166,6 +2205,10 @@ const NwPacket *nw_backend_frame(int width, int height, double now)
     }
     int tw = 1 << nw_be_log2(bw), th = 1 << nw_be_log2(bh);
     nw_be.scale = nw_be_scale(h, bh, tw, th);
+    nw_be.nx = nw_be.ny = (float)nw_be.scale;
+#ifdef NW_GL21
+    nw_be_whole(w, h, bw, bh, tw, th);
+#endif
     nw_be.samples = nw_be_samples();
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); /* the last pass's masks, which glClear honours */
     glDepthMask(GL_TRUE);

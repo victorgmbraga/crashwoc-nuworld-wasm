@@ -20,6 +20,13 @@ static struct {
     float dc_in[2], dc_out[2];
 } nw_audio = { .master = 1.0f };
 
+static SDL_AtomicInt nw_audio_starvings;
+
+int nw_audio_starved(void)
+{
+    return SDL_SetAtomicInt(&nw_audio_starvings, 0);
+}
+
 static unsigned nw_audio_queued_ms(void)
 {
     return (unsigned)((uint64_t)SDL_GetAudioStreamQueued(nw_audio.stream) / NW_AUDIO_FRAME * 1000 / NW_AUDIO_RATE);
@@ -46,6 +53,7 @@ static void nw_audio_out(void *user, const int16_t *frames, unsigned count)
     if (nw_audio.stream) {
         if (SDL_GetAudioStreamQueued(nw_audio.stream) == 0) {
             nw_audio_prime();
+            SDL_AddAtomicInt(&nw_audio_starvings, 1);
         }
         while (count) {
             unsigned n = count < NW_AUDIO_CHUNK ? count : NW_AUDIO_CHUNK;
