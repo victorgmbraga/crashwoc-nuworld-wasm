@@ -42,6 +42,7 @@
 #include "gameplay/previews.h"
 #include "gfx/backend.h"
 #include "gfx/gsc.h"
+#include "gfx/interp.h"
 #include "gfx/view.h"
 #include "platform/audio.h"
 #include "platform/input.h"
@@ -1295,6 +1296,7 @@ static bool nw_boot_frame(NwBoot *b)
     }
     int width, height;
     nw_display_size(b->platform.window, &width, &height);
+    nw_interp_use(b->settings.interpolation);
     nw_backend_frame(width, height, b->settings.interpolation ? nw_game_edge_time() : -1.0);
     nw_menupaint_scale(nw_backend_scale());
     nw_debug_frame();
@@ -1491,7 +1493,7 @@ static int nw_boot(const char *data_dir, int hardware_speed, float aspect, NwPla
     }
     nw_discord_enable(b->settings.discord);
     nw_update_enable(b->presence && b->settings.updates, nw_build_version);
-    if (b->presence && !nw_run_retail()) {
+    if (b->presence && b->settings.updates && !nw_run_retail()) { /* some 40 MB, and as pictures 150 MB of memory */
         char *root = nw_data_root(data_dir);
         if (root) {
             nw_preview_sync_start(root);

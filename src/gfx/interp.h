@@ -7,6 +7,8 @@
 
 #include "gfx/packet.h"
 
+/* Whether frames will be blended: when not, the draws are not followed from frame to frame. Any thread. */
+void nw_interp_use(bool on);
 /* Game thread. */
 typedef struct NwInterpScope {
     uint64_t obj;

@@ -2,6 +2,8 @@
 #ifndef NUWORLD_PORT_WIDE_H
 #define NUWORLD_PORT_WIDE_H
 
+struct numtx_s;
+
 #define NW_WIDE_MIN (4.0f / 3.0f)
 #define NW_WIDE_MAX (32.0f / 9.0f)
 
@@ -17,6 +19,10 @@ void nw_wide_draw_distance(int percent);
 void nw_wide_poll(void);
 /* The VU0 clip test's box: whether it is inside retail's 4:3 frustum, for NW_WIDE_SEEN. */
 void nw_wide_clip(int retail_visible);
+/* The VU0 clip test's matrix, before its box: whose instance it is. */
+void nw_wide_clip_mtx(const struct numtx_s *wm);
+/* The box now tested is an instance retail's visibility data hides, and it reaches retail's 4:3 picture: not drawn. */
+int nw_wide_unseen(int retail_visible);
 /* NW_WIDE_HUD's shear (x gained per depth) for a HUD point at panel camera x, z; 0 inside retail's picture. */
 float nw_wide_hud_shear(float x, float z);
 
