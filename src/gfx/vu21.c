@@ -1,7 +1,7 @@
 /* gfx/vu.h for OpenGL 2.1 (NUWORLD_GL21): the Mali-450, whose fragment stage has 16-bit floats and no integers, and whose
  * vertex stage reads no textures. In place of the one program that is the GS's texture unit there is a small program per
  * draw state: the GPU filters, wraps and blends, and the palettes are applied when a texture is uploaded.
- * Not drawn yet: skins, particles, depth CLUTs, the frame-copy programs (water, glass) and the port's own gems. */
+ * Skins are posed on the processor (nw_vu21_pose). Not drawn yet: particles, depth CLUTs, the frame-copy programs (water, glass) and the port's own gems. */
 #include "gfx/vu.h"
 
 #include <string.h>
@@ -58,11 +58,11 @@ static const char nw_vu21_vs[] =
     "    c = a_col;\n"
     "#else\n"
     "    gl_Position = u_lv * p;\n"
-    "#if PROGRAM == TRIXUV\n"
+    "#if PROGRAM == TRIXUV || PROGRAM == SKINXUV\n"
     "    st = vec2(dot(u_uv[0].xyz, n), dot(u_uv[1].xyz, n)) + u_uv[3].xy;\n"
     "    c = u_diffuse;\n"
     "#else\n"
-    "    st = (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n"
+    "    st = (a_tex.xy + u_uvoff.zw) * (1.0 / 4096.0);\n" /* a skin has no STROW: zw 0 */
     "#if PROGRAM == TRICU\n"
     "    c = a_col;\n"
     "#else\n"
@@ -70,6 +70,9 @@ static const char nw_vu21_vs[] =
     "    vec4 lit = u_lightcol[0] * nl.x + u_lightcol[1] * nl.y + u_lightcol[2] * nl.z;\n"
     "#if PROGRAM == TRIC\n"
     "    c = vec4(a_col.rgb + u_diffuse.rgb * (u_ambient.rgb + lit.rgb), a_col.a);\n"
+    "#elif PROGRAM == SKIN\n"
+    "    c = vec4(u_diffuse.rgb * (u_ambient.rgb + lit.rgb), u_diffuse.a);\n"
+    "    st += u_uvoff.xy;\n"
     "#elif PROGRAM == TRICA\n"
     "    c = vec4(a_col.rgb, a_col.a * min(lit.a, 1.0));\n"
     "    st += u_uvoff.xy;\n"
@@ -234,7 +237,7 @@ NwVuProgram nw_vu_program(const char *package)
 
 bool nw_vu21_draws(NwVuProgram program)
 {
-    return program <= NW_VU_FACEY || program == NW_VU_TRIXUV || program == NW_VU_WATERUV;
+    return program <= NW_VU_SKINXUV || program == NW_VU_WATERUV;
 }
 
 /* Unit 0 alone, whose texture is known until something else binds. */
@@ -429,11 +432,64 @@ void nw_vu_sprite_attribs(void)
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, (const void *)offsetof(NwVuSpriteVertex, col));
 }
 
+typedef float NwVec4 __attribute__((ext_vector_type(4), aligned(4)));
+
+/* skin.vsm's sums, as the GL 3.3 program has them: weights not normalised, the normal under its own joint alone. */
+void nw_vu21_pose(NwVu21SkinVertex *out, const NwVifSkin *s, const float (*joints)[16], const float *weights,
+                  uint32_t nweights)
+{
+    for (uint32_t i = 0; i < s->nverts; i++) {
+        const NwVifSkinVertex *v = &s->verts[i];
+        float q[3] = { v->pos[0], v->pos[1], v->pos[2] };
+        for (uint32_t k = 0; k < v->ndeltas && nweights; k++) {
+            const float *d = s->deltas[v->delta + k];
+            uint32_t shape = (uint32_t)d[3];
+            if (shape < nweights) {
+                float w = weights[shape];
+                q[0] += w * d[0];
+                q[1] += w * d[1];
+                q[2] += w * d[2];
+            }
+        }
+        NwVec4 row[4] = { 0 };
+        if (v->weight[0] == 32768 && !v->weight[1]) { /* most of a body hangs on one joint */
+            memcpy(row, joints[v->joint[0]], sizeof(row));
+        } else {
+            for (int k = 0; k < 8; k++) {
+                if (v->weight[k]) {
+                    const NwVec4 *m = (const NwVec4 *)joints[v->joint[k]];
+                    float w = (float)v->weight[k] * (1.0f / 32768.0f);
+                    for (int r = 0; r < 4; r++) {
+                        row[r] += m[r] * w;
+                    }
+                }
+            }
+        }
+        const NwVec4 *m = (const NwVec4 *)joints[v->nrmjoint];
+        NwVec4 p = row[0] * q[0] + row[1] * q[1] + row[2] * q[2] + row[3];
+        NwVec4 n = m[0] * v->nrm[0] + m[1] * v->nrm[1] + m[2] * v->nrm[2];
+        out[i] = (NwVu21SkinVertex){ { p.x, p.y, p.z, n.x },
+                                     { v->uv[0] * 4096.0f, v->uv[1] * 4096.0f, n.y * 4096.0f, n.z * 4096.0f } };
+    }
+}
+
+void nw_vu21_skin_attribs(size_t offset)
+{
+    const GLsizei stride = sizeof(NwVu21SkinVertex);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, (const void *)offset);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, (const void *)(offset + 4 * sizeof(float)));
+}
+
 /* What the backend asks for and this renderer does not draw yet. */
 NwVuProgram nw_vu_skin_program(const char *package)
 {
-    (void)package;
-    return NW_VU_PROGRAMS;
+    if (package && strcmp(package, "vu_load_tri_mpg") == 0) {
+        return NW_VU_SKIN;
+    }
+    if (package && strcmp(package, "vu_load_glass_mpg") == 0) {
+        return NW_VU_SKNGLASS;
+    }
+    return package && strcmp(package, "vu_load_xformuv_mpg") == 0 ? NW_VU_SKINXUV : NW_VU_PROGRAMS;
 }
 NwVuProgram nw_vu_particle_program(const NwVuTexture *texture, const NwMtlState *state)
 {
@@ -474,7 +530,11 @@ void nw_vu_gem(NwVuProgram program, const NwVuGem *g)
     (void)program;
     (void)g;
 }
-void nw_vu_skin_attribs(void) {}
+void nw_vu_skin_attribs(void)
+{
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+}
 void nw_vu_texels(NwVuTexels *t, NwVuTexelUnit unit, const float *data, uint32_t count, bool stream)
 {
     (void)t;
