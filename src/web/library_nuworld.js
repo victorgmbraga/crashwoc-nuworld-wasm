@@ -1,4 +1,4 @@
-// The page's side of src/web/web.c. Module.nuworld is web/app.js's: { files, onprogress, onstate }.
+// The page's side of src/web/web.c. Module.nuworld is web/app.js's: { files, onprogress, onstate, printed }.
 addToLibrary({
   $nwPage: () => Module['nuworld'] || {},
 
@@ -27,23 +27,35 @@ addToLibrary({
       return -1;
     }),
 
+  // On the thread that ends. What it printed goes to the page as messages, which the call of nw_js_exit may overtake: this
+  // one is the last of them, and the page's "printed" waits for it.
+  nw_js_last_line: () => {
+    if (ENVIRONMENT_IS_PTHREAD) {
+      Module['printErr']?.('\x04');
+    }
+  },
+
   // While the page's half counts as alive, onExit is not called; while it does not, the caller goes on to the C runtime's
   // cleanup, which waits for the threads that ended here.
   nw_js_exit__proxy: 'async',
-  nw_js_exit__deps: ['proc_exit', '$keepRuntimeAlive', '$runtimeKeepalivePop', '$runtimeKeepalivePush'],
+  nw_js_exit__deps: ['$nwPage', 'proc_exit', '$keepRuntimeAlive', '$runtimeKeepalivePop', '$runtimeKeepalivePush'],
   nw_js_exit: (code) => {
-    while (keepRuntimeAlive()) {
-      runtimeKeepalivePop();
-    }
-    try {
-      _proc_exit(code);
-    } catch (e) {
-      if (!(e instanceof ExitStatus)) {
-        throw e;
+    const exit = () => {
+      while (keepRuntimeAlive()) {
+        runtimeKeepalivePop();
       }
-    } finally {
-      runtimeKeepalivePush();
-    }
+      try {
+        _proc_exit(code);
+      } catch (e) {
+        if (!(e instanceof ExitStatus)) {
+          throw e;
+        }
+      } finally {
+        runtimeKeepalivePush();
+      }
+    };
+    const printed = nwPage()['printed'];
+    printed ? printed.then(exit) : exit();
   },
 
   nw_js_progress__proxy: 'sync',

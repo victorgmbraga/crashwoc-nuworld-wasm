@@ -29,6 +29,6 @@ desktop's native file dialogs.
 
 ## Discs
 
-A disc with damaged files is refused, by name, as on the desktop, when it is imported and when it is played without a copy. The image these tests had is such a one: four of
+A disc with damaged files is refused, with the names of all of them, as on the desktop, when it is imported and when it is played without a copy. The image these tests had is such a one: four of
 its files (`LEVELS/A/WATER_R/WATER.GSC`, `WESTERN.TER`, `SNOW_B.GSC`, `SFX.DAT`) do not match USA v1.00. The tests of the
 game ran on its files copied past that check; levels water, western and snow_b stop on it, on the desktop too.

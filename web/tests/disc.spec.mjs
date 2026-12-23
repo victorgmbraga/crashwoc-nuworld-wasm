@@ -1,5 +1,5 @@
 // A real disc image: imported packed, and played without a copy. Needs NUWORLD_TEST_ISO.
-import { statSync } from 'node:fs';
+import { closeSync, copyFileSync, openSync, readSync, rmSync, statSync, writeSync } from 'node:fs';
 import { basename } from 'node:path';
 import { expect, test } from './fixtures.mjs';
 import { call, picture, ready } from './lib.mjs';
@@ -40,6 +40,51 @@ async function quit(page) {
   await expect(page.locator('#home')).toBeVisible({ timeout: 15000 });
   await ready(page);
 }
+
+// A copy of the image with one byte of each file changed.
+function damage(copy, names) {
+  copyFileSync(image, copy);
+  const file = openSync(copy, 'r+');
+  const head = Buffer.alloc(4 << 20); // the directories come first
+  readSync(file, head, 0, head.length, 0);
+  for (const name of names) {
+    const record = head.indexOf(`${name};1`) - 33;
+    expect(record).toBeGreaterThan(0);
+    const at = head.readUInt32LE(record + 2) * 2048 + 100;
+    const byte = Buffer.alloc(1);
+    readSync(file, byte, 0, 1, at);
+    byte[0] ^= 0xff;
+    writeSync(file, byte, 0, 1, at);
+  }
+  closeSync(file);
+}
+
+test.describe('damaged disc image', () => {
+  test.use({ profile: 'damaged' });
+
+  test('names every damaged file, imported or not', async ({ page, server }, info) => {
+    await page.addInitScript(() => { delete globalThis.showOpenFilePicker; });
+    const copy = info.outputPath('damaged.iso');
+    try {
+      damage(copy, ['CASTLE.GSC', 'SFX.DAT']);
+      await page.goto(server.url);
+      await ready(page);
+      for (const button of ['#import', '#link']) {
+        await choose(page, button, copy);
+        await expect(page.locator('#message')).toBeVisible({ timeout: 120000 });
+        const lines = (await page.locator('#message').textContent()).split('\n');
+        expect(lines[0]).toMatch(/^2 /);
+        expect(lines.slice(2, 4)).toEqual(['LEVELS/A/CASTLE/CASTLE.GSC', 'SFX.DAT']);
+        await expect(page.locator('#play')).toBeDisabled();
+        expect((await stored(page)).total).toBeLessThan(1 << 20);
+        await page.reload();
+        await ready(page);
+      }
+    } finally {
+      rmSync(copy, { force: true });
+    }
+  });
+});
 
 test.describe('disc image', () => {
   test.use({ profile: 'disc' });

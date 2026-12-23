@@ -38,6 +38,9 @@ copy of the page with those four hashes replaced (`web/tests/disc.spec.mjs`):
 | Level through a remembered handle | yes, with a handle of the page's own storage: a test cannot use the dialog | no such API | no such API |
 | The file goes while the game runs: the page says so | yes, imitated | not run | not run |
 
+With an undamaged PAL v2.01 image, and no changed page, all of these pass too. A copy of it with two files damaged is refused with
+both names in the three browsers.
+
 After 200 and 600 vblanks of castle and jungle, the game's memory is the same but for addresses with loose files, packed files and
 the image (WebAssembly in Node).
 
@@ -62,7 +65,7 @@ GitHub (2026-12-22, before the packed files); the game was not run there.
 | A physical gamepad, rumble | only the browser's Gamepad API, simulated |
 | Edge, Opera, Brave | the same engine as Chromium |
 | Cloudflare Pages, GitHub Pages, Netlify themselves | nothing was published. Their header behaviour was imitated locally; `web/nginx.conf` ran in a real Nginx |
-| Import of an undamaged disc; PAL v2.01, USA v1.01 | no such image |
+| Import of PAL v1.03, USA v1.01 | no such image |
 | The permission dialog of a remembered disc file; a `.bin` with its `.cue` without a copy | no test can press the dialog; no such image |
 | A disc file on a phone, a network drive or a USB drive | no such device |
 | Import of a save from a memory card image in the browser | no card image |

@@ -16,6 +16,7 @@
 /* src/web/library_nuworld.js: on the page's thread, which these wait for. */
 extern int nw_js_progress(double done, double total);
 extern void nw_js_state(const char *state, int value);
+extern void nw_js_last_line(void); /* on the calling thread */
 extern void nw_js_exit(int code);
 extern void nw_js_keep_context(void);
 extern void nw_js_context_back(void);
@@ -103,6 +104,7 @@ static void nw_web_gpu_mark(void)
 void nw_web_exit(int code)
 {
     fflush(NULL);
+    nw_js_last_line();
     nw_js_exit(code);
     for (;;) {
         SDL_Delay(1000);

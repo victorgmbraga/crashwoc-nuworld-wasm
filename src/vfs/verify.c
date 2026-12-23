@@ -115,6 +115,37 @@ bool nw_verify_digest(const NwManifestEntry *e, const uint8_t digest[NW_SHA256_S
     return true;
 }
 
+bool nw_damage_check(NwDamage *d, const NwManifestEntry *e, const uint8_t digest[NW_SHA256_SIZE])
+{
+    char *names = NULL;
+    if (nw_verify_digest(e, digest)) {
+        return true;
+    }
+    if (!d->count && !(d->first = SDL_strdup(SDL_GetError()))) {
+        return false;
+    }
+    if (SDL_asprintf(&names, "%s%s%s", d->count ? d->names : "", d->count ? ", " : "", e->path) < 0) {
+        return false;
+    }
+    SDL_free(d->names);
+    d->names = names;
+    d->count++;
+    return true;
+}
+
+bool nw_damage_end(NwDamage *d, bool ok)
+{
+    if (ok && d->count == 1) {
+        ok = SDL_SetError("%s", d->first);
+    } else if (ok && d->count) {
+        ok = SDL_SetError("%zu damaged files (bad dump or modified files): %s", d->count, d->names);
+    }
+    SDL_free(d->names);
+    SDL_free(d->first);
+    SDL_zerop(d);
+    return ok;
+}
+
 static void nw_verify_names(const NwManifest *const *known, char *out, size_t size)
 {
     out[0] = '\0';
@@ -257,13 +288,14 @@ bool nw_verify_files(NwDisc *disc, const NwIso *iso, const NwManifest *m, unsign
         return false;
     }
     bool ok = true;
+    NwDamage damage = { 0 };
     for (size_t i = 0; ok && i < m->count; i++) {
         const NwManifestEntry *e = &m->entries[i];
         if (nw_verify_hashed(e, flags)) {
             ok = nw_verify_hash(disc, nw_iso_find(iso, e->path), buf, digest, &progress) &&
-                 nw_verify_digest(e, digest);
+                 nw_damage_check(&damage, e, digest);
         }
     }
     SDL_free(buf);
-    return ok;
+    return nw_damage_end(&damage, ok);
 }

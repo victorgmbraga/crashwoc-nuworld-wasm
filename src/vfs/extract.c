@@ -16,6 +16,7 @@ typedef struct NwCopy {
     uint64_t total;
     uint8_t *buf;
     NwPacker *packer; /* NULL: the files stay as they are */
+    NwDamage damage;
 } NwCopy;
 
 static bool nw_extract_fail(const char *what, const char *path)
@@ -58,20 +59,23 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     uint8_t digest[NW_SHA256_SIZE];
     NwSha256 sha;
     char *dest = NULL;
-    if (SDL_asprintf(&dest, "%s%s%s", dir, e->path, c->packer ? NW_STORE_PACKED : "") < 0) {
+    bool ok = true, write = !c->damage.count; /* after a damaged file the rest is only checked */
+    if (write && SDL_asprintf(&dest, "%s%s%s", dir, e->path, c->packer ? NW_STORE_PACKED : "") < 0) {
         return false;
     }
 
-    char *slash = SDL_strrchr(dest, '/');
-    *slash = '\0';
-    bool ok = SDL_CreateDirectory(dest) || nw_extract_fail("cannot create", dest);
-    *slash = '/';
-    SDL_IOStream *out = ok ? SDL_IOFromFile(dest, "wb") : NULL;
-    if (ok && !out) {
+    if (write) {
+        char *slash = SDL_strrchr(dest, '/');
+        *slash = '\0';
+        ok = SDL_CreateDirectory(dest) || nw_extract_fail("cannot create", dest);
+        *slash = '/';
+    }
+    SDL_IOStream *out = ok && write ? SDL_IOFromFile(dest, "wb") : NULL;
+    if (ok && write && !out) {
         ok = nw_extract_fail("cannot create", dest);
     }
-    NwPack *pack = ok && c->packer ? nw_pack_begin(c->packer, out, f->size) : NULL;
-    if (ok && c->packer && !pack) {
+    NwPack *pack = out && c->packer ? nw_pack_begin(c->packer, out, f->size) : NULL;
+    if (out && c->packer && !pack) {
         ok = nw_extract_fail("cannot write", dest);
     }
 
@@ -79,7 +83,7 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     for (uint64_t offset = 0; ok && offset < f->size;) {
         size_t n = f->size - offset < NW_EXTRACT_CHUNK ? (size_t)(f->size - offset) : NW_EXTRACT_CHUNK;
         ok = nw_iso_read(disc, f, offset, c->buf, n);
-        if (ok && !(pack ? nw_pack_write(pack, c->buf, n) : SDL_WriteIO(out, c->buf, n) == n)) {
+        if (ok && out && !(pack ? nw_pack_write(pack, c->buf, n) : SDL_WriteIO(out, c->buf, n) == n)) {
             ok = nw_extract_fail("cannot write", dest);
         }
         if (ok) {
@@ -96,7 +100,7 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     }
     if (ok) {
         nw_sha256_final(&sha, digest);
-        ok = nw_verify_digest(e, digest);
+        ok = nw_damage_check(&c->damage, e, digest);
     }
     SDL_free(dest);
     return ok;
@@ -140,7 +144,7 @@ static bool nw_extract_swap(const char *partial, const char *final, const char *
 const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
                                   NwProgressFn fn, void *user)
 {
-    NwCopy c = { fn, user, 0, 0, NULL, NULL };
+    NwCopy c = { fn, user, 0, 0, NULL, NULL, { 0 } };
     size_t files = 0;
 
     const NwManifest *m = nw_verify_identity(disc, iso, known);
@@ -168,12 +172,13 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
             ok = nw_extract_file(disc, nw_iso_find(iso, e->path), e, dir, &c);
         }
     }
+    ok = nw_damage_end(&c.damage, ok);
     ok = ok && nw_extract_stamp(dir, m, files) && (nw_extract_direct || nw_extract_swap(partial, final, old));
     if (!ok && partial) {
-        char why[512];
-        SDL_strlcpy(why, SDL_GetError(), sizeof(why));
+        char *why = SDL_strdup(SDL_GetError()); /* long with many damaged files */
         nw_paths_remove_tree(partial);
-        SDL_SetError("%s", why);
+        SDL_SetError("%s", why ? why : "out of memory");
+        SDL_free(why);
     }
 
     nw_packer_destroy(c.packer);
@@ -262,7 +267,7 @@ bool nw_extract_verify(const char *root, const NwManifest *m, NwProgressFn fn, v
     if (nw_store_image()) {
         return nw_store_verify_image(fn, user);
     }
-    NwCopy c = { fn, user, 0, 0, NULL, NULL };
+    NwCopy c = { fn, user, 0, 0, NULL, NULL, { 0 } };
     char *dir = nw_extract_path(root, NW_DISC_DIR "/");
     char *stamp = dir ? nw_extract_path(dir, NW_DISC_STAMP) : NULL;
     bool ok = stamp != NULL;
@@ -311,9 +316,10 @@ bool nw_extract_verify(const char *root, const NwManifest *m, NwProgressFn fn, v
         SDL_CloseIO(in);
         if (ok) {
             nw_sha256_final(&sha, digest);
-            ok = nw_verify_digest(e, digest);
+            ok = nw_damage_check(&c.damage, e, digest);
         }
     }
+    ok = nw_damage_end(&c.damage, ok);
     SDL_free(c.buf);
     SDL_free(stamp);
     SDL_free(dir);
