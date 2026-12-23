@@ -174,7 +174,7 @@ test.describe('disc image', () => {
     // The file goes while the game runs, which streams its music from it: the page says so.
     await page.evaluate(() => { Blob.prototype.arrayBuffer = () => Promise.reject(new DOMException('gone', 'NotReadableError')); });
     await expect(page.locator('#lost')).toBeVisible({ timeout: 30000 });
-    await expect(page.locator('#lost-text')).toContainText(/moved|movido/);
+    await expect(page.locator('#lost-text')).toContainText(/moved/);
     page.once('dialog', (dialog) => dialog.accept()); // the page asks before it closes a running game
     await page.mouse.move(300, 200);
     await page.click('#quit', { noWaitAfter: true });
