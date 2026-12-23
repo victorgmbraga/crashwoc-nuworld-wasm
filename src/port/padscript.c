@@ -9,7 +9,6 @@
 #include "port/level.h"
 #include "shim/shim.h"
 
-#define NW_PAD_SCRIPT_STEPS 1024
 #define NW_PAD_REC_HEADER 0x10 /* struct nupadrec_s before data[] */
 
 extern struct ldata_s LData[44];
@@ -132,10 +131,10 @@ static bool nw_pad_step(char *line, NwPadStep *step)
 bool nw_pad_script_parse(const char *text)
 {
     nw_pad_script_stop();
-    NwPadStep *steps = SDL_malloc(NW_PAD_SCRIPT_STEPS * sizeof(*steps));
+    NwPadStep *steps = NULL;
     char *copy = SDL_strdup(text);
-    int n = 0, line = 0;
-    bool ok = steps && copy;
+    int n = 0, cap = 0, line = 0;
+    bool ok = copy != NULL;
     for (char *p = copy, *next; ok && p; p = next) {
         next = SDL_strchr(p, '\n');
         if (next) {
@@ -149,7 +148,16 @@ bool nw_pad_script_parse(const char *text)
         if (p[strspn(p, " \t\r")] == '\0') {
             continue;
         }
-        ok = n < NW_PAD_SCRIPT_STEPS && nw_pad_step(p, &steps[n]);
+        if (n == cap) {
+            cap = cap ? cap * 2 : 256;
+            NwPadStep *more = SDL_realloc(steps, (size_t)cap * sizeof(*steps));
+            if (!more) {
+                ok = false;
+                break;
+            }
+            steps = more;
+        }
+        ok = nw_pad_step(p, &steps[n]);
         n += ok;
         if (!ok) {
             SDL_SetError("pad script line %d: not `<reads> <buttons> [lx ly [rx ry]]`", line);

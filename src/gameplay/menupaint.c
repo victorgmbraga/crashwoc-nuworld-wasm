@@ -9,6 +9,7 @@
 #include "nu_types.h"
 #include "game/creature.h"
 #include "game/gametypes.h"
+#include "gameplay/menupics.h"
 #include "gameplay/menutheme.h"
 #include "gameplay/nativemenu.h"
 #include "gfx/interp.h"
@@ -47,6 +48,7 @@ s32 DrawPanel3DObject(s32 object, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f
 #define NW_GLOW_DEPTH 1.04f
 #define NW_OVER_DEPTH 0.8f
 #define NW_PLATE_PRI 0x7E00
+#define NW_PICTURES 8
 #define NW_TEXT_LEFT 2
 #define NW_FONT_PX 90.0f
 #define NW_CELL_PX 48.0f
@@ -80,10 +82,18 @@ static const NwLights nw_menupaint_lamp = {
 
 static struct numtl_s *nw_menupaint_mtl[NW_LAYER_COUNT], *nw_menupaint_dark[SDL_arraysize(nw_menupaint_models)];
 static struct numtl_s *nw_menupaint_picture, *nw_menupaint_behind;
-static int nw_menupaint_kept = 640;
+static struct numtl_s *nw_menupaint_pictures[NW_PICTURES];
+static int nw_menupaint_shown, nw_menupaint_kept = 640;
+static SDL_AtomicInt nw_menupaint_scaled = { 1 };
+
+void nw_menupaint_scale(int scale)
+{
+    SDL_SetAtomicInt(&nw_menupaint_scaled, scale);
+}
 
 void nw_menupaint_release(void)
 {
+    SDL_zeroa(nw_menupaint_pictures);
     SDL_zeroa(nw_menupaint_mtl);
     SDL_zeroa(nw_menupaint_dark);
     nw_menupaint_picture = NULL;
@@ -107,14 +117,8 @@ float nw_menupaint_letters(const char *text, bool raw)
     return nw_font3d_measure(text, 10.0f);
 }
 
-static struct numtl_s *nw_menupaint_material(int layer)
+static struct numtl_s *nw_menupaint_plate(int layer, int tid)
 {
-    static uint8_t abgr[2 * 2 * 4];
-    if (nw_menupaint_mtl[layer]) {
-        return nw_menupaint_mtl[layer];
-    }
-    memset(abgr, 0xFF, sizeof(abgr));
-    struct nutex_s tex = { 3, 2, 2, 1, abgr, NULL };
     struct numtl_s *mtl = NuMtlCreate(1);
     mtl->diffuse.r = 1.0f;
     mtl->diffuse.g = 1.0f;
@@ -126,9 +130,20 @@ static struct numtl_s *nw_menupaint_material(int layer)
     mtl->attrib.lighting = 2;
     mtl->attrib.colour = 1;
     mtl->sort_pri = NW_PLATE_PRI + layer;
-    mtl->tid = NuTexCreate(&tex);
+    mtl->tid = tid;
     NuMtlUpdate(mtl);
-    return nw_menupaint_mtl[layer] = mtl;
+    return mtl;
+}
+
+static struct numtl_s *nw_menupaint_material(int layer)
+{
+    static uint8_t abgr[2 * 2 * 4];
+    if (!nw_menupaint_mtl[layer]) {
+        memset(abgr, 0xFF, sizeof(abgr));
+        struct nutex_s tex = { 3, 2, 2, 1, abgr, NULL };
+        nw_menupaint_mtl[layer] = nw_menupaint_plate(layer, NuTexCreate(&tex));
+    }
+    return nw_menupaint_mtl[layer];
 }
 
 /* world units at depth 1 */
@@ -146,9 +161,9 @@ static struct nucolour_s nw_menupaint_colour(uint32_t rgba, float alpha)
     return (struct nucolour_s){ c[0], c[1], c[2], (unsigned)((float)c[3] * alpha * (128.0f / 255.0f) + 0.5f) };
 }
 
-static void nw_menupaint_rect(const NwPaintItem *i, float x, float y, float px, float depth, float alpha)
+static void nw_menupaint_strip(struct numtl_s *mtl, const NwPaintItem *i, float x, float y, float px, float depth,
+                               const struct nucolour_s colour[4], float u, float t)
 {
-    struct numtl_s *mtl = nw_menupaint_material(i->layer);
     struct nuvtx_tc1_s v[4];
     struct nuvec_s s = { i->w * 0.5f * px * NW_PLATE_DEPTH, i->h * 0.5f * px * NW_PLATE_DEPTH, 1.0f };
     struct numtx_s m;
@@ -156,8 +171,9 @@ static void nw_menupaint_rect(const NwPaintItem *i, float x, float y, float px, 
     for (int k = 0; k < 4; k++) {
         v[k].pnt.x = k & 1 ? 1.0f : -1.0f;
         v[k].pnt.y = k & 2 ? -1.0f : 1.0f;
-        v[k].rgba = nw_menupaint_colour(i->rgba[k], alpha);
-        v[k].tc[0] = v[k].tc[1] = 0.5f;
+        v[k].rgba = colour[k];
+        v[k].tc[0] = 0.5f + v[k].pnt.x * u;
+        v[k].tc[1] = 0.5f - v[k].pnt.y * t;
     }
     NuMtxSetScale(&m, &s);
     m._30 = x * NW_PLATE_DEPTH;
@@ -165,6 +181,49 @@ static void nw_menupaint_rect(const NwPaintItem *i, float x, float y, float px, 
     m._32 = NW_PLATE_DEPTH * depth;
     NuRndrStreamAddMtl(&mtl->rs, mtl);
     nw_rndr_strip(v, 4, &m, &mtl->rs);
+}
+
+static void nw_menupaint_rect(const NwPaintItem *i, float x, float y, float px, float depth, float alpha)
+{
+    struct nucolour_s colour[4];
+    for (int k = 0; k < 4; k++) {
+        colour[k] = nw_menupaint_colour(i->rgba[k], alpha);
+    }
+    nw_menupaint_strip(nw_menupaint_material(i->layer), i, x, y, px, depth, colour, 0.0f, 0.0f);
+}
+
+static struct numtl_s *nw_menupaint_picture_mtl(int n, int tid, float texels, float depth)
+{
+    struct numtl_s *mtl = nw_menupaint_pictures[n];
+    const float gs = (float)nw_wide_width() * (float)SDL_GetAtomicInt(&nw_menupaint_scaled) / nw_menupaint_width();
+    const short k = (short)SDL_lroundf(SDL_logf(texels / gs / depth) / SDL_logf(2.0f) * 16.0f);
+    if (!mtl) {
+        mtl = nw_menupaint_pictures[n] = nw_menupaint_plate(NW_LAYER_PICTURE, tid);
+        mtl->attrib.filter = 2;
+        mtl->attrib.utc = mtl->attrib.vtc = 1;
+    }
+    mtl->tid = tid;
+    mtl->K = k;
+    NuMtlUpdate(mtl);
+    return mtl;
+}
+
+static void nw_menupaint_picture_rect(const NwPaintItem *i, float x, float y, float px, float depth, float alpha)
+{
+    NwMenuPic pic;
+    if (nw_menupaint_shown == NW_PICTURES || !nw_menupics_get(i->picture, &pic)) {
+        return;
+    }
+    const float wide = (float)pic.width * i->h, high = (float)pic.height * i->w;
+    const float u = 0.5f * SDL_min(high / wide, 1.0f), t = 0.5f * SDL_min(wide / high, 1.0f);
+    struct nucolour_s colour = nw_menupaint_colour(i->rgba[0], alpha);
+    colour.r = (colour.r + 1) / 2;
+    colour.g = (colour.g + 1) / 2;
+    colour.b = (colour.b + 1) / 2;
+    const struct nucolour_s all[4] = { colour, colour, colour, colour };
+    struct numtl_s *mtl = nw_menupaint_picture_mtl(nw_menupaint_shown++, pic.tid, (float)pic.width * u * 2.0f / i->w,
+                                                   NW_PLATE_DEPTH * depth);
+    nw_menupaint_strip(mtl, i, x, y, px, depth, all, u, t);
 }
 
 static void nw_menupaint_text(const NwPaintItem *i, float x, float y, float px, float depth, float front,
@@ -329,7 +388,9 @@ static void nw_menupaint_item(const NwPaint *p, const NwPaintItem *i, uint32_t t
         return;
     }
     nw_interp_slot(&owner[i->kind == NW_PAINT_RECT ? 0 : stage == NW_STAGE_GLOW ? 2 : 1], i->slot);
-    if (i->kind == NW_PAINT_RECT) {
+    if (i->kind == NW_PAINT_RECT && i->layer == NW_LAYER_PICTURE) {
+        nw_menupaint_picture_rect(i, x, y, px, depth, front);
+    } else if (i->kind == NW_PAINT_RECT) {
         nw_menupaint_rect(i, x, y, px, depth, i->layer == NW_LAYER_BACK ? behind : front);
     } else {
         nw_menupaint_model(i, x, y, px, depth, front, tick, stage);
@@ -364,6 +425,7 @@ static bool nw_menupaint_won(const NwPaint *p, uint32_t tick, float front)
 void nw_menupaint(const NwPaint *p, uint32_t tick, float behind, float front)
 {
     const NwStage stage = nw_menupaint_won(p, tick, front) ? NW_STAGE_GLOW : NW_STAGE_WHOLE;
+    nw_menupaint_shown = 0;
     for (int pass = 0, drawn = 0; pass < 2 * NW_PAINT_KINDS; pass++) {
         for (int k = 0; k < p->n; k++) {
             const NwPaintItem *i = &p->item[k];

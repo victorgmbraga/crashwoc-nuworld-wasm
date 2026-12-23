@@ -13,10 +13,18 @@ extern "C" {
 
 #ifdef _WIN32
 #define NW_UPDATER_PROGRAM "NuWorld.exe"
+#ifdef __aarch64__
+#define NW_UPDATER_ARCHIVE "windows-arm64.zip"
+#else
 #define NW_UPDATER_ARCHIVE "windows-x64.zip"
+#endif
 #else
 #define NW_UPDATER_PROGRAM "NuWorld"
+#ifdef __aarch64__
+#define NW_UPDATER_ARCHIVE "linux-arm64.tar.gz"
+#else
 #define NW_UPDATER_ARCHIVE "linux-x86_64.tar.gz"
+#endif
 #endif
 
 typedef enum NwUpdaterState {

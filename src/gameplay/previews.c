@@ -57,13 +57,6 @@ f32 NuFsqrt(f32 x);
 #define NW_PREVIEWS_BOSS_LIFT 2.8f
 #define NW_PREVIEWS_BOSS_LEAVE 1.5f
 
-enum {
-    NW_PREVIEW_LEVEL,
-    NW_PREVIEW_ARENA,
-    NW_PREVIEW_FIGHTER,
-    NW_PREVIEW_KINDS,
-};
-
 static const char *const nw_previews_suffix[NW_PREVIEW_KINDS] = { "", "_arena", "_boss" };
 static const int nw_previews_spot[NW_PREVIEW_KINDS] = { 0, 1 * 2 + 2, 3 * 2 + 2 };
 
@@ -166,40 +159,22 @@ static SDL_Surface *nw_previews_scale(SDL_Surface *s, const SDL_Rect *from, int 
     return out;
 }
 
-static NwGpuTex *nw_previews_decode(const char *path, const int aspect[2])
+char *nw_previews_path(int level, NwPreviewKind kind)
 {
-    SDL_Surface *png = SDL_LoadPNG(path);
-    SDL_Surface *img = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32) : NULL;
-    SDL_DestroySurface(png);
-    if (!img) {
+    const char *name = LData[level].path ? SDL_strrchr(LData[level].path, '\\') : NULL;
+    char *path = NULL;
+    if (!name || !nw_previews_dir ||
+        SDL_asprintf(&path, "%s%s%s.png", nw_previews_dir, name + 1, nw_previews_suffix[kind]) < 0) {
         return NULL;
     }
-    SDL_Rect cut = { 0, 0, img->w, img->h };
-    if ((int64_t)img->w * aspect[1] > (int64_t)img->h * aspect[0]) {
-        cut.w = (int)((int64_t)img->h * aspect[0] / aspect[1]);
-    } else {
-        cut.h = (int)((int64_t)img->w * aspect[1] / aspect[0]);
-    }
-    cut.x = (img->w - cut.w) / 2;
-    cut.y = (img->h - cut.h) / 2;
-    if (cut.w < 8 || cut.h < 8) {
-        SDL_DestroySurface(img);
-        SDL_SetError("smaller than 8x8 after the cut to %d:%d", aspect[0], aspect[1]);
-        return NULL;
-    }
-    img = nw_previews_scale(img, &cut, cut.w, cut.h);
-    while (img && img->w > NW_PREVIEWS_WIDTH * 2) {
-        img = nw_previews_scale(img, NULL, img->w / 2, img->h / 2);
-    }
-    if (img && img->w > NW_PREVIEWS_WIDTH) {
-        img = nw_previews_scale(img, NULL, NW_PREVIEWS_WIDTH, (int)((int64_t)img->h * NW_PREVIEWS_WIDTH / img->w));
-    }
-    NwGpuTex *gpu = img ? SDL_calloc(1, sizeof(*gpu)) : NULL;
-    uint8_t *texels = gpu ? SDL_malloc((size_t)img->w * (size_t)img->h * 4) : NULL;
+    return path;
+}
+
+static bool nw_previews_texels(const SDL_Surface *img, NwTexLevel *level)
+{
+    uint8_t *texels = SDL_malloc((size_t)img->w * (size_t)img->h * 4);
     if (!texels) {
-        SDL_free(gpu);
-        SDL_DestroySurface(img);
-        return NULL;
+        return false;
     }
     for (int y = 0; y < img->h; y++) {
         const uint8_t *row = (const uint8_t *)img->pixels + (size_t)y * (size_t)img->pitch;
@@ -211,18 +186,62 @@ static NwGpuTex *nw_previews_decode(const char *path, const int aspect[2])
             out[x + 3] = (uint8_t)((row[x + 3] * 128 + 127) / 255);
         }
     }
+    *level = (NwTexLevel){ (uint32_t)img->w, (uint32_t)img->h, texels };
+    return true;
+}
+
+NwGpuTex *nw_previews_decode(const char *path, const int aspect[2], int width, int levels)
+{
+    SDL_Surface *png = SDL_LoadPNG(path);
+    SDL_Surface *img = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32) : NULL;
+    SDL_DestroySurface(png);
+    if (!img) {
+        return NULL;
+    }
+    SDL_Rect cut = { 0, 0, img->w, img->h };
+    if (aspect && (int64_t)img->w * aspect[1] > (int64_t)img->h * aspect[0]) {
+        cut.w = (int)((int64_t)img->h * aspect[0] / aspect[1]);
+    } else if (aspect) {
+        cut.h = (int)((int64_t)img->w * aspect[1] / aspect[0]);
+    }
+    cut.x = (img->w - cut.w) / 2;
+    cut.y = (img->h - cut.h) / 2;
+    if (cut.w < 8 || cut.h < 8) {
+        SDL_DestroySurface(img);
+        SDL_SetError("smaller than 8x8 after the cut to %d:%d", aspect ? aspect[0] : cut.w, aspect ? aspect[1] : cut.h);
+        return NULL;
+    }
+    img = nw_previews_scale(img, &cut, cut.w, cut.h);
+    while (img && img->w > width * 2) {
+        img = nw_previews_scale(img, NULL, img->w / 2, img->h / 2);
+    }
+    if (img && img->w > width) {
+        img = nw_previews_scale(img, NULL, width, (int)((int64_t)img->h * width / img->w));
+    }
+    NwGpuTex *gpu = img ? SDL_calloc(1, sizeof(*gpu)) : NULL;
+    bool ok = gpu != NULL;
+    for (int l = 0; ok && l < levels && (l == 0 || (img->w >= 16 && img->h >= 16)); l++) {
+        img = l ? nw_previews_scale(img, NULL, img->w / 2, img->h / 2) : img;
+        ok = img && nw_previews_texels(img, &gpu->tex.levels[l]);
+        gpu->tex.nlevels = (uint32_t)l + 1;
+    }
+    SDL_DestroySurface(img);
+    if (!ok) {
+        if (gpu) {
+            nw_tex_free(&gpu->tex);
+        }
+        SDL_free(gpu);
+        return NULL;
+    }
     gpu->tex.type = 3;
     gpu->tex.tcc = true;
-    gpu->tex.nlevels = 1;
-    gpu->tex.levels[0] = (NwTexLevel){ (uint32_t)img->w, (uint32_t)img->h, texels };
-    SDL_DestroySurface(img);
     return gpu;
 }
 
 static int SDLCALL nw_previews_load(void *user)
 {
     NwPreview *p = user;
-    p->gpu = nw_previews_decode(p->path, p->aspect);
+    p->gpu = nw_previews_decode(p->path, p->aspect, NW_PREVIEWS_WIDTH, 1);
     if (!p->gpu) {
         nw_log_warn(NW_LOG_LOAD, "previews: %s: %s", p->path, SDL_GetError());
     }
@@ -267,7 +286,7 @@ static bool nw_previews_ready(const NwPreview *p)
     return SDL_GetAtomicInt((SDL_AtomicInt *)&p->state) == NW_PREVIEW_READY;
 }
 
-static bool nw_previews_is_boss(int level)
+bool nw_previews_is_boss(int level)
 {
     for (int room = 0; room < NW_PREVIEWS_ROOMS; room++) {
         if (HData[room].level[NW_PREVIEWS_BOSS] == level) {
@@ -284,19 +303,17 @@ void nw_previews_level(void)
     }
     for (int level = 0; level < NW_PREVIEWS_LEVELS; level++) {
         struct nugeom_s *g = nw_previews_geom(level);
-        const char *name = LData[level].path ? SDL_strrchr(LData[level].path, '\\') : NULL;
         int aspect[2];
-        if (!g || !name || !nw_previews_aspect(g, aspect)) {
+        if (!g || !nw_previews_aspect(g, aspect)) {
             continue;
         }
         for (int kind = 0; kind < NW_PREVIEW_KINDS; kind++) {
             NwPreview *p = &nw_previews[level][kind];
-            char *path = NULL;
-            if (p->tid || (kind != NW_PREVIEW_LEVEL && !nw_previews_is_boss(level)) ||
-                SDL_asprintf(&path, "%s%s%s.png", nw_previews_dir, name + 1, nw_previews_suffix[kind]) < 0) {
+            if (p->tid || (kind != NW_PREVIEW_LEVEL && !nw_previews_is_boss(level))) {
                 continue;
             }
-            if (!SDL_GetPathInfo(path, NULL)) {
+            char *path = nw_previews_path(level, kind);
+            if (!path || !SDL_GetPathInfo(path, NULL)) {
                 SDL_free(path);
                 continue;
             }

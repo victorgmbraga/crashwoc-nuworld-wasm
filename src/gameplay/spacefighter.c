@@ -9,6 +9,7 @@
 #include "numath/numtx.h"
 #include "numath/nuvec.h"
 #include "nups2/ps2ctl.h"
+#include "port/nw_math.h"
 
 /* vehicle.c's own struct gliderbullet_s and struct asteroid_s; vel is a frame's. */
 typedef struct NwBolt {
@@ -171,7 +172,7 @@ static void nw_space_assist(NwBolt *b, const NwSpaceMovement *m)
     }
     struct nuvec_s from = { b->mtx._30, b->mtx._31, b->mtx._32 };
     struct nuvec_s dir = { b->vel.x / speed, b->vel.y / speed, b->vel.z / speed }, to = dir;
-    float reach = speed * b->life, cone = cosf(m->assist_cone * 3.14159265f / 180.0f), best = cone;
+    float reach = speed * b->life, cone = nw_cosf(m->assist_cone * 3.14159265f / 180.0f), best = cone;
     float dt = NW_HZ(0.02f, 0.016666668f);
     for (int i = 0; i < 4; i++) {
         const struct zoffa_s *u = &EnemyZoffa[i];

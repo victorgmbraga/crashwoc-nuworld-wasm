@@ -11,6 +11,8 @@
 struct NwVfs;
 
 void nw_newlib_init(void);
+/* rand's state, unchanged. */
+uint32_t nw_newlib_rand(void);
 
 /* NULL makes every open fail; closes what is open. */
 void nw_shim_file_init(const struct NwVfs *vfs);

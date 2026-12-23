@@ -9,6 +9,7 @@
 #include "game/gametypes.h"
 #include "gameplay/gameplay.h"
 #include "gameplay/menupaint.h"
+#include "gameplay/menupics.h"
 #include "gameplay/menusave.h"
 #include "menus/link.h"
 #include "menus/menu.h"
@@ -23,13 +24,15 @@ extern struct cursor_s Cursor;
 extern struct game_s Game;
 extern struct ldata_s *LDATA;
 extern struct nupad_s *Pad[2];
-extern char *LevelName[44][6];
+extern char *LevelName[44][6], *HubName[6][6], *tBESTTIME[6];
 extern char *tRESUME[6], *tOPTIONS[6], *tWARPROOM[6], *tQUIT[6], *tRESTARTTRIAL[6], *tYES[6], *tNO[6];
 extern char *tCRYSTALS[6], *tGEMS[6], *tRELICS[6];
 extern char *tON[6], *tOFF[6], *tSURROUND[6], *tLANGUAGE[6], *LanguageName[6];
 extern u8 temp_surround, temp_music_volume;
 extern s32 Level, TimeTrial, GameMode, Paused, pause_dir, PLAYERCOUNT, LivesLost;
 extern s32 new_mode, new_level, fadeval, editor_active, cutmovie, stick_bits, stick_bits_db, last_hub, boss_dead;
+extern s32 Hub;
+extern u16 new_lev_flags;
 extern int cut_on;
 extern u64 LBIT;
 extern f32 tumble_time, tumble_duration;
@@ -37,6 +40,7 @@ void GameSfx(s32 sfx, struct nuvec_s *pos);
 void PauseGame(void);
 void ResetCheckpoint(s32 iRAIL, s32 iALONG, f32 fALONG, struct nuvec_s *pos);
 void GameAudioUpdate__retail(void);
+s32 HubFromLevel(s32 level);
 
 #define NW_MENU_PAUSE 3
 #define NW_MENU_SOUND 5
@@ -96,6 +100,13 @@ static void nw_native_speak(int l)
         .language = tLANGUAGE[l],
     };
     SDL_memcpy(nw_native.words.languages, LanguageName, sizeof(nw_native.words.languages));
+    for (int room = 0; room < NW_ROOMS; room++) {
+        nw_native.words.rooms[room] = HubName[room][l];
+    }
+    for (int level = 0; level < NW_LEVELS; level++) {
+        nw_native.words.levels[level] = LevelName[level][l];
+    }
+    nw_native.words.best_time = tBESTTIME[l];
 }
 
 static NwMenuIn nw_native_in(void)
@@ -113,10 +124,12 @@ static NwMenuIn nw_native_in(void)
         .in_hub = Level == NW_LEVEL_HUB,
         .time_trial = TimeTrial != 0,
         .counted = nw_native_counted(),
+        .awards = Level == NW_LEVEL_HUB && new_lev_flags != 0,
         .desktop = nw_menu_desktop(),
         .version = nw_menu_version(),
         .tick = nw_native.tick,
         .width = nw_menupaint_width(),
+        .pictures = nw_menupics_ready(),
         .progress = &nw_native.progress,
         .view = &nw_native.view,
         .game = &nw_native.words,
@@ -131,6 +144,7 @@ static void nw_native_begin(struct cursor_s *cursor, int under, int screen, int 
     nw_native.page = 0;
     nw_native_speak(Game.language);
     nw_menusave_progress(&nw_native.progress, Level);
+    nw_menupics_retry();
     NwMenuIn in = nw_native_in();
     nw_menu_open(&nw_native.menu, &in, screen, arg);
     nw_link_set_open(true);
@@ -188,9 +202,9 @@ static bool nw_native_ready(const struct cursor_s *cursor, const struct nupad_s 
     return cutmovie != -1 ? cut_on != 0 : new_mode == -1 && new_level == -1;
 }
 
-static void nw_native_act(struct cursor_s *cursor, NwMenuAct act)
+static void nw_native_act(struct cursor_s *cursor, const NwMenuOut *out)
 {
-    switch (act) {
+    switch (out->act) {
     case NW_ACT_RESUME:
         if (nw_native.under == NW_MENU_PAUSE) {
             pause_dir = 2;
@@ -209,6 +223,11 @@ static void nw_native_act(struct cursor_s *cursor, NwMenuAct act)
         break;
     case NW_ACT_DESKTOP:
         nw_menu_to_desktop();
+        break;
+    case NW_ACT_PLAY:
+        nw_autosave_checkpoint(false);
+        new_level = out->value;
+        Hub = HubFromLevel(new_level);
         break;
     case NW_ACT_RESTART:
         new_mode = GameMode;
@@ -276,7 +295,7 @@ bool nw_native_proc(struct cursor_s *cursor, struct nupad_s *pad)
     if (out.sound != NW_SOUND_NONE) {
         GameSfx(sfx[out.sound], NULL);
     }
-    nw_native_act(cursor, out.act);
+    nw_native_act(cursor, &out);
     return true;
 }
 
@@ -288,6 +307,7 @@ void nw_native_draw(int paused)
     float front = nw_native.under == NW_MENU_PAUSE ? ((float)paused - begin) / (full - begin) : 1.0f;
     NwMenuIn in = nw_native_in();
     nw_menu_draw(&nw_native.menu, &in, &paint);
+    nw_menupics_want(&paint);
     nw_menupaint(&paint, nw_native.tick, behind, SDL_clamp(front, 0.0f, 1.0f));
 }
 

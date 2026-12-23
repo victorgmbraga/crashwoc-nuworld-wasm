@@ -60,7 +60,7 @@ static void nw_question_draw(const void *st, const NwMenuIn *in, NwPaint *p)
                  38.0f, middle, top + NW_ASK_PAD, room, &nw_questions[s->question].title);
     nw_paint_lines(p, NW_SLOT(NW_SCREEN_QUESTION, NW_ASK_LINE, s->question), NW_TONE_WHITE, NW_ALIGN_CENTRE, 20.0f,
                    middle, top + NW_ASK_PAD + 46.0f, room, 22.0f, NW_ASK_LINES,
-                   nw_word(nw_questions[s->question].line, in->language));
+                   nw_word(nw_questions[s->question].line, in->language), false);
     float x = middle - NW_ASK_ANSWER_GAP * 0.5f - NW_ASK_ANSWER_WIDE;
     float y = top + NW_ASK_HIGH - NW_ASK_PAD + 4.0f - NW_ASK_ANSWER_HIGH;
     for (int i = 0; i < 2; i++, x += NW_ASK_ANSWER_WIDE + NW_ASK_ANSWER_GAP) {

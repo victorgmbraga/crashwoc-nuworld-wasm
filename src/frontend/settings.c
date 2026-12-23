@@ -364,7 +364,7 @@ static const NwSettingKey nw_settings_keys[] = {
     { .table = "game", .name = "holiday", .kind = NW_SETTING_BOOL, NW_FIELD(holiday),
       .help = "true: seasonal Warp Room decorations (Christmas: 1-31 December)" },
     { .table = "game", .name = "native_menus", .kind = NW_SETTING_BOOL, NW_FIELD(native_menus),
-      .help = "true: the pause menu in NuWorld's own look" },
+      .help = "true: NuWorld's own pause menu, options and level select; false: PS2" },
     { .table = "game", .sub = "movement", .name = "monkey_bar_speed", .kind = NW_SETTING_INT,
       NW_FIELD(movement.monkey_bar_speed), .lo = 100, .hi = 500,
       .help = "100-500, Crash's monkey bar speed, % of PS2; N. Hanced: 335" },

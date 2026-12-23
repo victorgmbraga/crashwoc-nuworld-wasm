@@ -6,6 +6,7 @@
 #include "gameplay/firefly.h"
 #include "gameplay/hitboxes.h"
 #include "gameplay/menupaint.h"
+#include "gameplay/menupics.h"
 #include "gameplay/menutheme.h"
 #include "gameplay/previews.h"
 #include "gameplay/props.h"
@@ -21,6 +22,7 @@ void NuMtlRelease(void)
     nw_firefly_release();
     nw_hitboxes_release();
     nw_menupaint_release();
+    nw_menupics_release();
     nw_menu_theme_release();
     nw_previews_release();
     nw_props_release();

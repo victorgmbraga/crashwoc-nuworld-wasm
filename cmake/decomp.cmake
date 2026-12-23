@@ -131,6 +131,9 @@ if(EMSCRIPTEN)
 else()
   list(APPEND nw_decomp_flags -ffp-exception-behavior=maytrap)
 endif()
+list(APPEND nw_decomp_flags -fmath-errno)
+# A local retail reads before setting it is 0 with every compiler (the known ones: NW_HOST_INIT, NW_HOST_KEPT).
+list(APPEND nw_decomp_flags -ftrivial-auto-var-init=zero)
 # The decomp's libm, not values clang folds with the build machine's libm (glibc and UCRT differ).
 foreach(fn sin cos tan asin acos atan atan2 exp log log10 pow fmod)
   list(APPEND nw_decomp_flags -fno-builtin-${fn} -fno-builtin-${fn}f)
@@ -158,11 +161,13 @@ target_link_libraries(nuworld_data PUBLIC nuworld_port)
 # No LTO: the data image defines its roots as raw bytes.
 set(nw_game_sources ${nw_dataimage} src/gfx/dma.c src/gfx/fx2.c src/gfx/nulight.c src/gfx/nurndr.c src/gfx/nustream.c
   src/gfx/numtl.c src/gfx/nutex.c src/gfx/nuwater.c src/gfx/ps2txtr.c src/gfx/ptl.c src/hle/asmmem.c src/hle/asmstrm.c
-  src/hle/eefloat.c src/hle/nuanim.c src/hle/nucamvu0.c src/hle/numath.c src/hle/numtxvu0.c src/hle/nuplnvu0.c
-  src/hle/nuvecvu0.c src/port/fptrap.c src/port/game.c src/port/gcutscn.c src/port/heap.c src/port/nuanim.c
+  src/hle/eefloat.c src/hle/libm.c src/hle/nuanim.c src/hle/nucamvu0.c src/hle/numath.c src/hle/numtxvu0.c
+  src/hle/nuplnvu0.c src/hle/nuvecvu0.c
+  src/port/fptrap.c src/port/game.c src/port/gcutscn.c src/port/heap.c src/port/nuanim.c
   src/port/hz.c src/port/nudat.c src/port/nuerror.c src/port/nugscn.c src/port/rev.c
   src/port/nuhgobj.c src/port/level.c src/port/options.c src/port/padscript.c src/port/presence.c
   src/port/capture.c src/port/disc.c src/port/dump.c src/port/ps2video.c src/port/saves.c src/port/scene.c src/port/shadcom.c
+  src/port/statehash.c
   src/port/autosave.c src/port/cloudfx.c src/port/crate.c src/port/font3d.c src/port/menu.c src/port/nameentry.c src/port/names.c src/port/savemenu.c src/port/nubridge.c src/port/terrain.c
   src/port/text.c src/port/subtitles.c src/port/trace.c src/port/wide.c
   src/gameplay/ai.c src/gameplay/air.c src/gameplay/airindicator.c src/gameplay/atlasphere.c src/gameplay/bosscut.c src/gameplay/bosshealth.c
@@ -170,7 +175,7 @@ set(nw_game_sources ${nw_dataimage} src/gfx/dma.c src/gfx/fx2.c src/gfx/nulight.
   src/gameplay/camera.c src/gameplay/chase.c src/gameplay/cheats.c src/gameplay/crash.c src/gameplay/creature.c src/gameplay/credits.c src/gameplay/cut.c src/gameplay/debris.c
   src/gameplay/edbits.c src/gameplay/edges.c src/gameplay/firefly.c src/gameplay/fixes.c
   src/gameplay/game.c src/gameplay/game_obj.c src/gameplay/gems.c src/gameplay/gameplay.c src/gameplay/gcutscn.c src/gameplay/ground.c src/gameplay/hazards.c
-  src/gameplay/hitboxes.c src/gameplay/holiday.c src/gameplay/hubcrunch.c src/gameplay/hubgem.c src/gameplay/jeep.c src/gameplay/jetpack.c src/gameplay/line2d.c src/gameplay/mech.c src/gameplay/menupaint.c src/gameplay/menusave.c src/gameplay/menutheme.c src/gameplay/minigame.c src/gameplay/monkeybars.c
+  src/gameplay/hitboxes.c src/gameplay/holiday.c src/gameplay/hubcrunch.c src/gameplay/hubgem.c src/gameplay/jeep.c src/gameplay/jetpack.c src/gameplay/line2d.c src/gameplay/mech.c src/gameplay/menupaint.c src/gameplay/menupics.c src/gameplay/menusave.c src/gameplay/menutheme.c src/gameplay/minigame.c src/gameplay/monkeybars.c
   src/gameplay/move.c src/gameplay/nativemenu.c src/gameplay/numtl.c src/gameplay/nurndr.c src/gameplay/nwscene.c src/gameplay/panel.c src/gameplay/plane.c src/gameplay/previews.c src/gameplay/props.c src/gameplay/roomlook.c src/gameplay/slidespin.c src/gameplay/snowfall.c src/gameplay/spacefighter.c
   src/gameplay/steadycam.c src/gameplay/submarine.c
   src/gameplay/terrain.c src/gameplay/timetrial.c src/gameplay/titlemenu.c src/gameplay/tweak.c src/gameplay/vehicle.c src/gameplay/vehiclehints.c
@@ -324,6 +329,12 @@ if(NUWORLD_TESTS)
       fire_r castle_a castle_c fire_fly western droid earth_b fire_b water_b weath_b space_b space_a cast_bug west_b
       cold_b weather ballsof s_balls space_r seashell airship hub)
   set_tests_properties(levels-pal103-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+  # Levels played twice from their pad scripts, retail and N. Hanced: the state hashes of every vblank are equal.
+  add_test(NAME determinism-retail
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/determinism.py check ${nw_game} {root}
+      castle fire_fly farm weath_b earth_b space_r -j 8 --quiet --vblanks 1500)
+  set_tests_properties(determinism-retail PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
   # Title, intro, hub, a level and the hub again keep as many scene GPU objects alive at both hubs.
   add_test(NAME scene-free-retail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_local.py ${Python3_EXECUTABLE}
@@ -351,6 +362,31 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_wide PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_wide PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
   add_test(NAME wide COMMAND nuworld_test_wide)
+  add_executable(nuworld_test_math tests/c/test_math.c)
+  target_include_directories(nuworld_test_math PRIVATE ${nw_decomp_includes})
+  target_compile_definitions(nuworld_test_math PRIVATE NW_HOST)
+  target_compile_options(nuworld_test_math PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_math PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
+  add_test(NAME math COMMAND nuworld_test_math)
+  add_executable(nuworld_test_libm tests/c/test_libm.c)
+  target_include_directories(nuworld_test_libm PRIVATE ${nw_decomp_includes})
+  target_compile_definitions(nuworld_test_libm PRIVATE NW_HOST)
+  target_compile_options(nuworld_test_libm PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_libm PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
+  add_test(NAME libm COMMAND nuworld_test_libm)
+  add_library(nuworld_test_fpops OBJECT tests/c/fpops.c tests/c/fpops_vu0.c src/hle/eefloat.c src/hle/numtxvu0.c)
+  add_dependencies(nuworld_test_fpops nuworld_gen)
+  target_include_directories(nuworld_test_fpops PRIVATE ${nw_decomp_includes})
+  target_compile_options(nuworld_test_fpops PRIVATE ${nw_decomp_flags} ${nw_fp_flags} -Wall -Wextra -fno-sanitize=float-cast-overflow)
+  set_target_properties(nuworld_test_fpops PROPERTIES
+    C_COMPILER_LAUNCHER "${Python3_EXECUTABLE};${nw_tools}/softdouble.py")
+  set_property(SOURCE tests/c/fpops.c tests/c/fpops_vu0.c APPEND PROPERTY OBJECT_DEPENDS ${nw_tools}/softdouble.py)
+  add_executable(nuworld_test_fp tests/c/test_fp.c $<TARGET_OBJECTS:nuworld_test_fpops>)
+  target_compile_options(nuworld_test_fp PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_fp PRIVATE nuworld_port)
+  foreach(part game helpers atof)
+    add_test(NAME fp-${part} COMMAND nuworld_test_fp ${part})
+  endforeach()
   add_executable(nuworld_test_hz tests/c/test_hz.c)
   target_include_directories(nuworld_test_hz PRIVATE ${nw_decomp_includes})
   target_compile_definitions(nuworld_test_hz PRIVATE NW_HOST)
@@ -394,12 +430,12 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_fptrap PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_fptrap PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
   add_test(NAME fp-traps COMMAND nuworld_test_fptrap)
-  set_tests_properties(fp-traps PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=1
+  set_tests_properties(fp-traps PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=1 SKIP_RETURN_CODE 77
     PASS_REGULAR_EXPRESSION "fp trap: invalid operation at .*nuworld_test_fptrap")
   add_test(NAME fp-traps-off COMMAND nuworld_test_fptrap)
   set_tests_properties(fp-traps-off PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=0)
   add_test(NAME fp-traps-all COMMAND nuworld_test_fptrap)
-  set_tests_properties(fp-traps-all PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=all
+  set_tests_properties(fp-traps-all PROPERTIES ENVIRONMENT NUWORLD_FP_TRAPS=all SKIP_RETURN_CODE 77
     PASS_REGULAR_EXPRESSION "fp trap: invalid operation at .*fptrap: the game thread returned")
   endif()
 
@@ -552,7 +588,7 @@ if(NUWORLD_TESTS)
   target_link_libraries(nuworld_test_hle PRIVATE $<LINK_LIBRARY:WHOLE_ARCHIVE,nuworld_game>)
   add_test(NAME hle COMMAND nuworld_test_hle)
   if(EMSCRIPTEN) # their own float arithmetic rounds toward zero, natively by the thread's rounding mode
-    foreach(target nuworld_test_gameplay nuworld_test_hle)
+    foreach(target nuworld_test_gameplay nuworld_test_hle nuworld_test_fp)
       target_compile_options(${target} PRIVATE ${nw_fp_flags} -ffp-contract=off -fno-builtin-exp2f)
       set_target_properties(${target} PROPERTIES
         C_COMPILER_LAUNCHER "${Python3_EXECUTABLE};${nw_tools}/softdouble.py;--test")

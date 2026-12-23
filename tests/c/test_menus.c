@@ -90,6 +90,9 @@ static NwMenuIn menu_in(void)
     words.on = "WWW";
     words.off = "WWWW";
     words.surround = words.languages[5] = "WWWWWWWWWW";
+    for (int i = 0; i < NW_LEVELS; i++) {
+        words.levels[i] = "PAS DE FUMEE SANS BANDICOOT";
+    }
     view_of(&view, true);
     return (NwMenuIn){ .desktop = "WINDOWS", .version = "NUWORLD V10.10.10 TEST 1234567-DIRTY",
                        .width = 1280.0f, .progress = &progress, .view = &view, .game = &words,
@@ -274,13 +277,16 @@ typedef struct Place {
 } Place;
 
 static const Place places[] = {
-    { "level", false, false, "WINDOWS", 0, 4 },       { "boss", false, false, "MACOS", 21, 4 },
-    { "bonus level", false, false, "LINUX", 27, 4 },  { "trial", false, true, "WINDOWS", 11, 5 },
-    { "warp room", true, false, "WINDOWS", 37, 4 },   { "level, no desktop", false, false, NULL, 0, 3 },
-    { "trial, no desktop", false, true, NULL, 0, 4 }, { "warp room, no desktop", true, false, NULL, 37, 3 },
+    { "level", false, false, "WINDOWS", 0, 5 },       { "boss", false, false, "MACOS", 21, 5 },
+    { "bonus level", false, false, "LINUX", 27, 5 },  { "trial", false, true, "WINDOWS", 11, 6 },
+    { "warp room", true, false, "WINDOWS", 37, 5 },   { "level, no desktop", false, false, NULL, 0, 4 },
+    { "trial, no desktop", false, true, NULL, 0, 5 }, { "warp room, no desktop", true, false, NULL, 37, 4 },
 };
 
 static NwLevelFacts level_facts[44];
+static NwRoomFacts room_facts[NW_ROOMS];
+static NwLevelTimes level_times[NW_LEVELS];
+static uint32_t level_flags[44];
 
 static void facts(void)
 {
@@ -288,6 +294,10 @@ static void facts(void)
         { 7, 13, 11, 17, 4, 21 }, { 8, 34, 12, 18, 2, 23 },  { 10, 14, 3, 0, 15, 22 },
         { 5, 20, 26, 6, 30, 24 }, { 1, 19, 16, 31, 33, 25 }, { 27, 28, 29, 32, 9, -1 },
     };
+    for (int r = 0; r < NW_ROOMS; r++) {
+        memcpy(room_facts[r].level, rooms[r], sizeof(room_facts[r].level));
+        room_facts[r].flags = r == 0;
+    }
     for (int i = 0; i < 44; i++) {
         level_facts[i] = (NwLevelFacts){ -1, i >= 21 && i <= 25 };
     }
@@ -300,18 +310,69 @@ static void facts(void)
     }
 }
 
+static uint32_t random_state = 1;
+
+static uint32_t random_bits(void)
+{
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 17;
+    random_state ^= random_state << 5;
+    return random_state;
+}
+
+static void count_save(const NwGradeInfo *grades, int ngrades, int level)
+{
+    nw_progress_count(&progress, grades, ngrades, level_facts, level_flags, 44, level);
+    nw_progress_rooms(&progress, grades, room_facts, level_flags, level_times, progress.relics.won);
+    nw_progress_start(&progress, level, -1, -1);
+    SDL_strlcpy(progress.name, "MMMMMMMMMMMMMMM", sizeof(progress.name));
+}
+
 static void save_of(bool all, const NwGradeInfo *grades, int ngrades, int level)
 {
-    uint32_t flags[44] = { 0 };
+    memset(level_flags, 0, sizeof(level_flags));
     for (int i = 0; all && i < 44; i++) {
         NwProgress g;
-        nw_progress_count(&g, grades, ngrades, level_facts, flags, 44, i);
-        flags[i] = level_facts[i].boss ? 0x800 : g.can.relic ? 0x10u | grades[ngrades - 1].flag : 0;
-        flags[i] |= g.can.crystal ? 8 : 0;
-        flags[i] |= g.can.gem != NW_LEVEL_GEM_NONE ? 0x20u << (g.can.gem - NW_LEVEL_GEM_CLEAR) : 0;
+        nw_progress_count(&g, grades, ngrades, level_facts, level_flags, 44, i);
+        level_flags[i] = level_facts[i].boss ? 0x800 : g.can.relic ? 0x10u | grades[ngrades - 1].flag : 0;
+        level_flags[i] |= g.can.crystal ? 8 : 0;
+        level_flags[i] |= g.can.gem != NW_LEVEL_GEM_NONE ? 0x20u << (g.can.gem - NW_LEVEL_GEM_CLEAR) : 0;
     }
-    nw_progress_count(&progress, grades, ngrades, level_facts, flags, 44, level);
-    SDL_strlcpy(progress.name, "MMMMMMMMMMMMMMM", sizeof(progress.name));
+    for (int r = 0; r < NW_ROOMS; r++) {
+        room_facts[r].flags = all ? 7 : r == 0;
+    }
+    for (int i = 0; i < NW_LEVELS; i++) {
+        level_times[i].best = all ? 179999 : 0;
+        for (int k = 0; k < NW_GRADES_MOST; k++) {
+            level_times[i].grade[k] = 179999;
+        }
+    }
+    count_save(grades, ngrades, level);
+}
+
+static void random_save(const NwGradeInfo *grades, int ngrades, int level)
+{
+    const uint32_t kind = random_bits() >> 8;
+    uint32_t won = 0;
+    for (int i = 0; i < ngrades; i++) {
+        won |= grades[i].flag;
+    }
+    for (int i = 0; i < 44; i++) {
+        const uint32_t some = kind % 4 == 0   ? 0xFFFFFFFFu
+                              : kind % 4 == 1 ? random_bits()
+                                              : random_bits() & random_bits();
+        level_flags[i] = some >> 8 & (0xFF8u | won);
+    }
+    for (int r = 0; r < NW_ROOMS; r++) {
+        room_facts[r].flags = (uint8_t)(kind % 8 == 0 ? 7 : random_bits() >> 8 & 7);
+    }
+    for (int i = 0; i < NW_LEVELS; i++) {
+        level_times[i].best = random_bits() >> 8 & 1 ? (int)(random_bits() >> 14) : 0;
+        for (int k = 0; k < NW_GRADES_MOST; k++) {
+            level_times[i].grade[k] = random_bits() >> 8 & 7 ? (int)(random_bits() >> 8) % 180000 : 0;
+        }
+    }
+    count_save(grades, ngrades, level);
 }
 
 static void check_row(const NwMenuIn *in)
@@ -692,13 +753,22 @@ static void painting(void)
 
     paint.n = 0;
     CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 120.0f, 22.0f, 2,
-                         "ONE TWO THREE") == 2);
+                         "ONE TWO THREE", true) == 2);
     CHECK(strcmp(paint.item[0].text, "ONE TWO") == 0 && strcmp(paint.item[1].text, "THREE") == 0);
     CHECK(paint.item[1].y == 22.0f && paint.item[0].slot != paint.item[1].slot);
     paint.n = 0;
     CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 500.0f, 22.0f, 2,
-                         "ONE TWO THREE") == 1);
-    CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 20.0f, 22.0f, 3, "ONE TWO") == 2);
+                         "ONE TWO THREE", true) == 1);
+    CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 20.0f, 22.0f, 3,
+                         "ONE TWO", false) == 2);
+    paint.n = 0;
+    CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 80.0f, 22.0f, 2,
+                         "SIX-SEVEN", true) == 2);
+    CHECK(strcmp(paint.item[0].text, "SIX-") == 0 && strcmp(paint.item[1].text, "SEVEN") == 0);
+    paint.n = 0;
+    CHECK(nw_paint_lines(&paint, 6, NW_TONE_WHITE, NW_ALIGN_LEFT, 20.0f, 0.0f, 0.0f, 120.0f, 22.0f, 2,
+                         "ONE TWO-THREE", true) == 2);
+    CHECK(strcmp(paint.item[0].text, "ONE") == 0 && strcmp(paint.item[1].text, "TWO-THREE") == 0);
 
     nw_paint_begin(&paint, 2560.0f, letters);
     CHECK(paint.left == 640.0f && paint.right == 1920.0f);
@@ -786,16 +856,6 @@ static void counting(void)
         }
         CHECK(g->relics.won == sum);
     }
-}
-
-static uint32_t random_state = 1;
-
-static uint32_t random_bits(void)
-{
-    random_state ^= random_state << 13;
-    random_state ^= random_state >> 17;
-    random_state ^= random_state << 5;
-    return random_state;
 }
 
 #define LIST_TOP 186.0f
@@ -1228,6 +1288,358 @@ static void options_notes(void)
         }
         in.counted = false;
     }
+}
+
+static NwPlace place_of(const NwMenu *m)
+{
+    NwPlace at;
+    CHECK(nw_menu_top(m) == NW_SCREEN_LEVELS);
+    memcpy(&at, m->slot[m->depth - 1].state, sizeof(at));
+    return at;
+}
+
+static NwMenu open_levels(const NwMenuIn *in, int room, int card)
+{
+    const NwPlace was = progress.start;
+    progress.start = (NwPlace){ room, card };
+    const NwMenu m = open_menu(in, NW_SCREEN_LEVELS, 0);
+    progress.start = was;
+    return m;
+}
+
+static int cards_in(int room)
+{
+    int n = 0;
+    for (int i = 0; i < NW_ROOM_CARDS; i++) {
+        n += progress.room[room].card[i].level >= 0;
+    }
+    return n;
+}
+
+static void levels_moves(void)
+{
+    static const signed char grid[NW_ROOM_CARDS][4] = { { 0, 3, 0, 1 }, { 1, 4, 0, 2 }, { 2, 5, 1, 2 },
+                                                        { 0, 3, 3, 4 }, { 1, 4, 3, 5 }, { 2, 5, 4, 5 } };
+    static const uint16_t ways[] = { UP, DOWN, LEFT, RIGHT };
+    NwMenuIn in = menu_in();
+    for (int all = 0; all < 2; all++) {
+        save_of(all, nw_grades, NW_GRADE_COUNT, 0);
+        for (int k = 0; k < NW_ROOMS * NW_ROOM_CARDS; k++) {
+            const int room = k / NW_ROOM_CARDS, card = k % NW_ROOM_CARDS, last = cards_in(room) - 1;
+            CHECK(last == (room < NW_ROOMS - 1 ? 5 : 4));
+            if (card > last) {
+                continue;
+            }
+            const NwMenu m = open_levels(&in, room, card);
+            for (size_t d = 0; d < SDL_arraysize(ways); d++) {
+                NwMenu to = m;
+                const NwMenuOut out = tap(&to, &in, ways[d]);
+                const NwPlace at = place_of(&to);
+                const int want = SDL_min(grid[card][d], last);
+                CHECK(at.room == room && at.card == want && out.act == NW_ACT_NONE);
+                CHECK(out.sound == (want != card ? NW_SOUND_MOVE : NW_SOUND_NONE));
+                for (int t = 0; t < 100; t++) {
+                    nw_menu_step(&to, &in, ways[d], t ? 0 : ways[d], &(NwMenuOut){ 0 });
+                }
+                const NwPlace end = place_of(&to);
+                CHECK(end.room == room && end.card == SDL_min(grid[grid[end.card][d]][d], last));
+            }
+            for (int by = -1; by < 2; by += 2) {
+                NwMenu to = m;
+                int at_card = card;
+                for (int i = 1; i <= NW_ROOMS; i++) {
+                    CHECK(tap(&to, &in, by < 0 ? L1 : R1).sound == NW_SOUND_MOVE);
+                    const NwPlace at = place_of(&to);
+                    at_card = SDL_min(at_card, cards_in((room + by * i + NW_ROOMS * 2) % NW_ROOMS) - 1);
+                    CHECK(at.room == (room + by * i + NW_ROOMS * 2) % NW_ROOMS && at.card == at_card);
+                }
+            }
+            static const uint16_t nothing[] = { SQUARE, CIRCLE };
+            for (size_t i = 0; i < SDL_arraysize(nothing); i++) {
+                NwMenu to = m;
+                const NwMenuOut out = tap(&to, &in, nothing[i]);
+                CHECK(silent(&out) && memcmp(to.slot, m.slot, sizeof(m.slot)) == 0);
+            }
+        }
+    }
+}
+
+static void levels_start(void)
+{
+    save_of(false, nw_grades, NW_GRADE_COUNT, 0);
+    for (int level = -1; level < 44; level++) {
+        NwPlace want = { 0, 0 };
+        for (int k = 0; k < NW_ROOMS * NW_ROOM_CARDS; k++) {
+            const int at = room_facts[k / NW_ROOM_CARDS].level[k % NW_ROOM_CARDS];
+            want = level >= 0 && at == level ? (NwPlace){ k / NW_ROOM_CARDS, k % NW_ROOM_CARDS } : want;
+        }
+        nw_progress_start(&progress, level, -1, -1);
+        CHECK(memcmp(&progress.start, &want, sizeof(want)) == 0);
+    }
+    for (int k = 0; k < 49; k++) {
+        const int hub = k / 7 - 1, last = k % 7 - 1;
+        nw_progress_start(&progress, 37, hub, last);
+        CHECK(progress.start.room == (hub >= 0 ? hub : last >= 0 ? last : 0) && progress.start.card == 0);
+    }
+}
+
+static void to_levels(NwMenu *m, const NwMenuIn *in)
+{
+    *m = open_menu(in, NW_SCREEN_PAUSE, 0);
+    for (int i = 0; i < 8 && strcmp(chosen(m, in), nw_word(NW_WORD_LEVEL_SELECT, 0)) != 0; i++) {
+        tap(m, in, DOWN);
+    }
+    CHECK(tap(m, in, CROSS).sound == NW_SOUND_OK && nw_menu_top(m) == NW_SCREEN_LEVELS);
+}
+
+static bool in_bar(const char *word)
+{
+    const NwPaintItem *t = painted(word);
+    return t && bar_item(t);
+}
+
+static void levels_play(void)
+{
+    int plays = 0, stays = 0;
+    for (int k = 0; k < 400; k++) {
+        NwMenuIn in = menu_in();
+        in.in_hub = k & 1;
+        in.awards = k % 8 == 7;
+        in.pictures = (uint64_t)random_bits() << 32 | random_bits();
+        random_save(nw_grades, NW_GRADE_COUNT, (int)(random_bits() >> 8) % NW_LEVELS);
+        for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+            const NwLevelCard *c = &progress.room[i / NW_ROOM_CARDS].card[i % NW_ROOM_CARDS];
+            if (c->level < 0) {
+                continue;
+            }
+            NwMenu m = open_levels(&in, i / NW_ROOM_CARDS, i % NW_ROOM_CARDS);
+            const NwMenu was = m;
+            nw_menu_draw(&m, &in, &paint);
+            CHECK(in_bar(nw_word(NW_WORD_PLAY, 0)) == (c->open && !in.awards));
+            NwMenuOut out = tap(&m, &in, CROSS);
+            if (!c->open || in.awards) {
+                CHECK(silent(&out) && memcmp(m.slot, was.slot, sizeof(m.slot)) == 0);
+                stays++;
+                continue;
+            }
+            CHECK(out.sound == NW_SOUND_OK);
+            plays++;
+            if (in.in_hub) {
+                CHECK(out.act == NW_ACT_PLAY && out.value == c->level && m.done);
+                continue;
+            }
+            CHECK(out.act == NW_ACT_NONE && nw_menu_top(&m) == NW_SCREEN_QUESTION);
+            nw_menu_draw(&m, &in, &paint);
+            CHECK(painted(nw_word(NW_WORD_LEVEL_SELECT, 0)) && painted(nw_word(NW_WORD_LEAVE, 0)));
+            NwMenu yes = m;
+            CHECK(tap(&m, &in, CROSS).act == NW_ACT_NONE && memcmp(&was.slot[0], &m.slot[0], sizeof(m.slot[0])) == 0);
+            CHECK(nw_menu_top(&m) == NW_SCREEN_LEVELS && !m.done);
+            tap(&yes, &in, RIGHT);
+            out = tap(&yes, &in, CROSS);
+            CHECK(out.act == NW_ACT_PLAY && out.value == c->level && yes.done);
+        }
+    }
+    CHECK(plays > 1000 && stays > 1000);
+}
+
+static void levels_visits(void)
+{
+    NwMenuIn in = menu_in();
+    save_of(true, nw_grades, NW_GRADE_COUNT, 12);
+    NwMenu m;
+    for (int visit = 0; visit < 3; visit++) {
+        to_levels(&m, &in);
+        const NwPlace at = place_of(&m);
+        CHECK(at.room == 1 && at.card == 2);
+        tap(&m, &in, visit ? R1 : LEFT);
+        const NwMenuOut out = tap(&m, &in, TRIANGLE);
+        CHECK(out.act == NW_ACT_NONE && out.sound == NW_SOUND_BACK && nw_menu_top(&m) == NW_SCREEN_PAUSE);
+        CHECK(strcmp(chosen(&m, &in), nw_word(NW_WORD_LEVEL_SELECT, 0)) == 0);
+    }
+    in.counted = true;
+    CHECK(strcmp(painted(nw_word(NW_WORD_LEVEL_SELECT, 0))->text, nw_word(NW_WORD_LEVEL_SELECT, 0)) == 0);
+    NwMenuOut out = tap(&m, &in, CROSS);
+    CHECK(silent(&out) && nw_menu_top(&m) == NW_SCREEN_PAUSE);
+    nw_menu_draw(&m, &in, &paint);
+    CHECK(painted(nw_word(NW_WORD_LEVEL_SELECT, 0))->tone == NW_TONE_DIM);
+    in.counted = false;
+    CHECK(tap(&m, &in, CROSS).sound == NW_SOUND_OK && tap(&m, &in, START).act == NW_ACT_RESUME);
+}
+
+static void levels_locks(void)
+{
+    int closed = 0;
+    for (int k = 0; k < 3000; k++) {
+        random_save(nw_grades, NW_GRADE_COUNT, 0);
+        for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+            const int room = i / NW_ROOM_CARDS;
+            NwLevelCard c = progress.room[room].card[i % NW_ROOM_CARDS];
+            if (c.level < 0) {
+                CHECK(room == NW_ROOMS - 1 && i % NW_ROOM_CARDS == NW_ROOM_CARDS - 1);
+                continue;
+            }
+            CHECK(c.open ? c.locks == 0 : c.locks > 0 || (room == 0 && !progress.room[0].open));
+            closed += c.locks;
+            const NwRoomFacts was[2] = { room_facts[SDL_max(room, 1) - 1], room_facts[room] };
+            uint32_t flags[44];
+            int relics = progress.relics.won;
+            memcpy(flags, level_flags, sizeof(flags));
+            for (int l = 0; l < c.locks; l++) {
+                const NwLock *lock = &c.lock[l];
+                if (lock->kind == NW_LOCK_RELICS) {
+                    CHECK(room == NW_ROOMS - 1 && lock->count.won == relics && lock->count.won < lock->count.all);
+                    relics = lock->count.all;
+                } else if (lock->kind == NW_LOCK_CRYSTALS) {
+                    CHECK(c.boss && lock->count.won == progress.room[room].crystals.won && lock->count.all == 5);
+                    room_facts[room].flags |= 2;
+                } else {
+                    const bool before = lock->boss != room_facts[room].level[NW_ROOM_CARDS - 1];
+                    CHECK(lock->boss == room_facts[room - before].level[NW_ROOM_CARDS - 1]);
+                    room_facts[room - before].flags |= 4;
+                    room_facts[room - before + 1].flags |= 1;
+                }
+            }
+            NwProgress after = progress;
+            nw_progress_rooms(&after, nw_grades, room_facts, flags, level_times, relics);
+            CHECK(after.room[room].card[i % NW_ROOM_CARDS].open || (room == 0 && !(was[1].flags & 1)));
+            room_facts[SDL_max(room, 1) - 1] = was[0];
+            room_facts[room] = was[1];
+        }
+    }
+    CHECK(closed > 1000);
+}
+
+static void levels_status(void)
+{
+    static const NwGradeInfo four[] = { { 1, 3 }, { 2, 2 }, { 4, 1 }, { 0x1000, 1 } };
+    int seen[NW_STATUS_TIME + 1] = { 0 }, needs[NW_NEED_NEXT_RELIC + 1] = { 0 }, most = 0;
+    for (int k = 0; k < 4000; k++) {
+        const bool dev = k & 1;
+        random_save(dev ? four : nw_grades, dev ? 4 : NW_GRADE_COUNT, 0);
+        for (int i = 0; i < NW_ROOMS * NW_ROOM_CARDS; i++) {
+            const NwRoom *r = &progress.room[i / NW_ROOM_CARDS];
+            const NwLevelCard *c = &r->card[i % NW_ROOM_CARDS];
+            if (c->level < 0) {
+                continue;
+            }
+            NwNeedRow row[NW_CARD_ROWS + 4];
+            int missing, last = -1, counted = 0;
+            const NwStatus status = nw_card_status(c, &missing);
+            const int rows = nw_card_rows(c, progress.grades, row);
+            CHECK(rows <= NW_CARD_ROWS && (!c->boss || rows == 0));
+            for (int j = 0; j < rows; j++) {
+                CHECK((int)row[j].need > last);
+                last = (int)row[j].need;
+                needs[last]++;
+                counted += row[j].need != NW_NEED_NEXT_RELIC;
+                const bool relic = row[j].need == NW_NEED_RELIC || row[j].need == NW_NEED_NEXT_RELIC;
+                CHECK(relic == (row[j].grade >= 0) || row[j].need == NW_NEED_RELIC);
+                CHECK(row[j].grade < 0 || (row[j].grade > c->best && c->time.grade[row[j].grade]));
+                CHECK(row[j].after_crystal == (row[j].need == NW_NEED_RELIC && row[0].need == NW_NEED_CRYSTAL));
+            }
+            CHECK(counted == missing);
+            const bool nothing = !c->won.crystal && !c->won.crate_gem && !c->won.gem && !c->won.relic;
+            CHECK((status == NW_STATUS_LOCKED) == !c->open);
+            CHECK((status == NW_STATUS_BEATEN) == (c->open && c->boss && c->beaten));
+            CHECK((status == NW_STATUS_NONE) == (c->open && c->boss && !c->beaten));
+            CHECK((status == NW_STATUS_NEW) == (c->open && !c->boss && nothing));
+            CHECK((status == NW_STATUS_MISSING) == (c->open && !c->boss && !nothing && missing));
+            seen[status]++;
+            most = SDL_max(most, rows);
+        }
+    }
+    CHECK(most == NW_CARD_ROWS);
+    for (size_t i = 0; i < SDL_arraysize(seen); i++) {
+        CHECK(seen[i] > 0);
+    }
+    for (size_t i = 0; i < SDL_arraysize(needs); i++) {
+        CHECK(needs[i] > 0);
+    }
+}
+
+static void levels_totals(void)
+{
+    for (int k = 0; k < 2000; k++) {
+        random_save(nw_grades, NW_GRADE_COUNT, 0);
+        NwCount crystals = { 0 }, crate_gems = { 0 }, gems = { 0 }, relics = { 0 };
+        for (int r = 0; r < NW_ROOMS; r++) {
+            const NwRoom *room = &progress.room[r];
+            const NwCount from[] = { room->crystals, room->crate_gems, room->gems, room->relics };
+            NwCount *const to[] = { &crystals, &crate_gems, &gems, &relics };
+            for (size_t i = 0; i < SDL_arraysize(to); i++) {
+                to[i]->won += from[i].won;
+                to[i]->all += from[i].all;
+            }
+        }
+        gems.won += crate_gems.won;
+        gems.all += crate_gems.all;
+        CHECK(memcmp(&crystals, &progress.crystals, sizeof(crystals)) == 0);
+        CHECK(memcmp(&crate_gems, &progress.crate_gems, sizeof(crystals)) == 0);
+        CHECK(memcmp(&gems, &progress.gems, sizeof(crystals)) == 0);
+        CHECK(memcmp(&relics, &progress.relics, sizeof(crystals)) == 0);
+    }
+}
+
+static void levels_pictures(void)
+{
+    NwMenuIn in = menu_in();
+    save_of(true, nw_grades, NW_GRADE_COUNT, 0);
+    for (int room = 0; room < NW_ROOMS; room++) {
+        for (int card = 0; card < cards_in(room); card++) {
+            const NwMenu m = open_levels(&in, room, card);
+            for (int there = 0; there < 2; there++) {
+                in.pictures = there ? UINT64_MAX : 0;
+                nw_menu_draw(&m, &in, &paint);
+                int asked[NW_LEVELS] = { 0 }, first = -1, numbers = 0;
+                for (int i = 0; i < paint.n; i++) {
+                    const NwPaintItem *t = &paint.item[i];
+                    numbers += t->kind == NW_PAINT_TEXT && t->size == 64.0f;
+                    if (t->kind == NW_PAINT_RECT && t->layer == NW_LAYER_PICTURE) {
+                        first = first < 0 ? t->picture : first;
+                        asked[t->picture]++;
+                    }
+                }
+                CHECK(first == progress.room[room].card[card].level);
+                for (int i = 0; i < cards_in(room); i++) {
+                    CHECK(asked[progress.room[room].card[i].level] == 1 + (i == card));
+                }
+                CHECK(numbers == (there ? 0 : 5 + (card < 5)));
+            }
+        }
+    }
+}
+
+static void levels_layout(void)
+{
+    static const float widths[] = { 960.0f, 1120.0f, 1152.0f, 1280.0f, 1680.0f, 2560.0f };
+    static const NwGradeInfo four[] = { { 1, 3 }, { 2, 2 }, { 4, 1 }, { 0x1000, 1 } };
+    int most = 0;
+    for (int k = 0; k < NW_WORD_LANGUAGES * (int)SDL_arraysize(widths) * 16; k++) {
+        const int kind = k / (NW_WORD_LANGUAGES * (int)SDL_arraysize(widths));
+        const bool dev = kind & 1;
+        NwMenuIn in = menu_in();
+        in.language = k % NW_WORD_LANGUAGES;
+        in.width = widths[k / NW_WORD_LANGUAGES % (int)SDL_arraysize(widths)];
+        in.pictures = kind & 2 ? UINT64_MAX : 0;
+        if (kind / 4 < 2) {
+            save_of(kind / 4, dev ? four : nw_grades, dev ? 4 : NW_GRADE_COUNT, 0);
+        } else {
+            random_save(dev ? four : nw_grades, dev ? 4 : NW_GRADE_COUNT, 0);
+        }
+        for (int room = 0; room < NW_ROOMS; room++) {
+            for (int card = 0; card < cards_in(room); card++) {
+                const NwMenu m = open_levels(&in, room, card);
+                char what[128];
+                SDL_snprintf(what, sizeof(what), "room %d, card %d, language %d, width %.0f, case %d", room, card,
+                             in.language, in.width, kind);
+                nw_menu_draw(&m, &in, &paint);
+                failures += layout_wrong(&paint, what);
+                check_words(&paint, what);
+                most = SDL_max(most, paint.n);
+            }
+        }
+    }
+    printf("levels: at most %d items of %d\n", most, NW_PAINT_ITEMS);
 }
 
 static const NwPaintItem *at_wumpa(bool value)
@@ -1665,6 +2077,17 @@ static int path_to(int row, uint16_t *keys)
     return n;
 }
 
+static int path_down(uint16_t *keys)
+{
+    int n = 0, count;
+    nw_pause_rows(&count);
+    for (int i = (int)(random_bits() >> 8) % count; i > 0; i--) {
+        keys[n++] = DOWN;
+    }
+    keys[n++] = CROSS;
+    return n;
+}
+
 static int any_row(bool link)
 {
     int row;
@@ -1687,6 +2110,7 @@ static void two_machines(void)
     b.measure = wider;
     b.desktop = "LINUX";
     b.tick = 977;
+    b.version = NULL;
     static NwMenuView there;
     view_of(&there, false);
     b.view = &there;
@@ -1719,6 +2143,7 @@ static void two_machines(void)
         nw_menu_step(&mb, &b, held, held & (uint16_t)~was, &ob);
         a.tick++;
         b.tick++;
+        b.pictures = (uint64_t)random_bits() << 32 | random_bits();
         nw_menu_draw(&mb, &b, &paint);
         const bool set = touches(&oa) || touches(&ob);
         bad += touches(&oa) != touches(&ob) || (set && (oa.row != ob.row || oa.value != ob.value));
@@ -1744,10 +2169,13 @@ static void two_machines(void)
             a.in_hub = b.in_hub = hubs[i % 3];
             a.time_trial = b.time_trial = i % 3 == 2;
             a.counted = b.counted = i % 5 == 0;
+            a.awards = b.awards = i % 7 == 0;
+            random_save(nw_grades, NW_GRADE_COUNT, i % 44);
+            nw_progress_start(&progress, i % 44, i % NW_ROOMS, -1);
             nw_menu_open(&ma, &a, NW_SCREEN_PAUSE, 0);
             nw_menu_open(&mb, &b, NW_SCREEN_PAUSE, 0);
             step = 0;
-            steps = i % 4 ? path_to(any_row(i & 1), path) : 0;
+            steps = i % 8 == 0 ? 0 : i % 8 < 5 ? path_to(any_row(i & 1), path) : path_down(path);
         }
     }
     CHECK(bad == 0 && sets > 50 && binds > 50);
@@ -1813,6 +2241,15 @@ int main(int argc, char **argv)
     page_facts();
     page_values();
     page_layout();
+    levels_moves();
+    levels_start();
+    levels_play();
+    levels_visits();
+    levels_locks();
+    levels_status();
+    levels_totals();
+    levels_pictures();
+    levels_layout();
     have();
     covering();
     version_line();

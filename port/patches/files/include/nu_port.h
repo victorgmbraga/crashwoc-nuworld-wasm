@@ -114,6 +114,19 @@ int nw_ee_s32(float x);
 #define NW_EE_S32(x) ((int)(x))
 #endif
 
+
+#ifdef NW_HOST
+#define NW_EE_ARGS(fn, a, b, c) \
+    __extension__({ \
+        __typeof__(a) nw_a = (a); \
+        __typeof__(b) nw_b = (b); \
+        __typeof__(c) nw_c = (c); \
+        fn(nw_a, nw_b, nw_c); \
+    })
+#else
+#define NW_EE_ARGS(fn, a, b, c) fn(a, b, c)
+#endif
+
 /* a / b as the EE's div.s: by zero gives the largest float with the operands' combined sign, not inf or NaN. */
 #ifdef NW_HOST
 float nw_ee_fdiv(float a, float b);

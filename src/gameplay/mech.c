@@ -9,6 +9,7 @@
 #include "numath/nutrig.h"
 #include "numath/nuvec.h"
 #include "nups2/ps2ctl.h"
+#include "port/nw_math.h"
 
 /* Declared by no header. */
 extern struct MoveInfo MechMoveInfo;
@@ -101,7 +102,7 @@ static void nw_mech_assist(struct creature_s *c, const NwMechMovement *m)
     struct nuvec_s aim, to = { 0 };
     NuVecRotateX(&aim, &ahead, -(u16)c->obj.target_xrot & 0xFFFF);
     NuVecRotateY(&aim, &aim, c->obj.hdg + (u16)c->obj.target_yrot);
-    float best = cosf(m->assist_cone * 3.14159265f / 180.0f);
+    float best = nw_cosf(m->assist_cone * 3.14159265f / 180.0f);
     bool found = false;
     for (int i = 0; i < GAMEOBJECTCOUNT && i < 64; i++) {
         struct obj_s *po = pObj[i];

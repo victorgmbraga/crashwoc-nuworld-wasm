@@ -999,6 +999,20 @@ static void test_script(void)
     CHECK(nw_pad_script_read(&f) && f.buttons_hi == 0xFF && f.buttons_lo == 0xFF && f.l_alg_x == 0x80);
     CHECK(nw_pad_script_read(&f) && f.buttons_lo == (uint8_t)~(NW_PAD_CROSS | NW_PAD_L2));
 
+    /* past the 1024 steps a script once ended at */
+    enum { LONG = 3000 };
+    char *text = SDL_malloc(LONG * 16);
+    size_t at = 0;
+    for (int i = 0; text && i < LONG; i++) {
+        at += (size_t)SDL_snprintf(text + at, 16, "1 %s\n", i == LONG - 1 ? "cross" : "-");
+    }
+    CHECK(text && nw_pad_script_parse(text));
+    for (int i = 0; i < LONG - 1; i++) {
+        CHECK(nw_pad_script_read(&f) && f.buttons_lo == 0xFF);
+    }
+    CHECK(nw_pad_script_read(&f) && f.buttons_lo == (uint8_t)~NW_PAD_CROSS);
+    SDL_free(text);
+
     /* struct nupadrec_s: frame, mode, nframes, maxframes, then the frames; SavePadRecord writes two past nframes. */
     uint8_t rec[0x10 + 4 * sizeof(struct nupadframe_s)] = { 0 };
     rec[8] = 2;

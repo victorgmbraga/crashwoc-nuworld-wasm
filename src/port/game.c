@@ -2,11 +2,8 @@
 
 #include <stdio.h>
 
-#if defined(__x86_64__) || defined(_M_X64)
-#include <xmmintrin.h>
-#endif
-
 #include "app.h"
+#include "hle/fpmode.h"
 #include "platform/log.h"
 #include "port/fptrap.h"
 #include "port/ps2video.h"
@@ -75,10 +72,8 @@ _Noreturn static void nw_game_park(NwGameState state)
 
 void nw_game_host_enter(void)
 {
-#if defined(__x86_64__) || defined(_M_X64)
     /* The EE FPU rounds toward zero and has no denormals (FTZ, DAZ); doubles: tools/softdouble.py. */
-    _mm_setcsr(_mm_getcsr() | 0xE040);
-#endif
+    nw_fp_set(nw_fp_game(nw_fp_get()));
     nw_fp_traps_enter();
 }
 

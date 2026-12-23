@@ -9,6 +9,8 @@
 
 #define NW_EE_MAX 0x1.fffffep128
 
+float nw_ee_hermite(float at, float t0, float t1, float dtime, float v0, float v1, float s0, float s1);
+
 static inline double nw_ee_in(float f)
 {
     uint32_t bits;

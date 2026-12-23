@@ -9,6 +9,7 @@
 #include "gameplay/tweak.h"
 #include "nu_port.h"
 #include "numath/nuvec.h"
+#include "port/nw_math.h"
 
 /* Declared by no header. */
 extern struct MoveInfo SubmarineMoveInfo;
@@ -154,7 +155,7 @@ void nw_sub_pitch(struct obj_s *obj, int mode)
     NW_DEVIATION(movement.submarine.turning);
     int pitch = obj->pad_speed > 0.0f ? 0x4000 - abs(nw_sub_diff(0, obj->pad_angle)) : 0;
     int d = nw_sub_diff(nw_sub_xrot, (u16)pitch);
-    float share = 1.0f - powf(31.0f / 32.0f, s->pitch_speed / 100.0f * NW_HZ(1.0f, 50.0f / 60.0f));
+    float share = 1.0f - nw_powf(31.0f / 32.0f, s->pitch_speed / 100.0f * NW_HZ(1.0f, 50.0f / 60.0f));
     int step = (int)lroundf(d * share);
     obj->xrot = (u16)(nw_sub_xrot + (step == 0 && d != 0 ? (d > 0 ? 1 : -1) : step));
 }

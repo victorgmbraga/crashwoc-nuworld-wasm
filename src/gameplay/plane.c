@@ -8,6 +8,7 @@
 #include "gameplay/gameplay.h"
 #include "nu_port.h"
 #include "nups2/ps2ctl.h"
+#include "port/nw_math.h"
 
 /* Declared by no header. */
 struct gliderbullet_s {
@@ -159,7 +160,7 @@ static void nw_plane_assist(const struct nuvec_s *p, float speed, float reach, s
         return;
     }
     r = (struct nuvec_s){ r.x / rl, r.y / rl, r.z / rl };
-    float best = cosf(nw_profile.movement.plane.aim_assist * 3.14159265f / 180.0f);
+    float best = nw_cosf(nw_profile.movement.plane.aim_assist * 3.14159265f / 180.0f);
     for (int i = 0; i < 4; i++) {
         if (EnemyZoffa[i].active) {
             nw_plane_pick(p, speed, reach, &r, &EnemyZoffa[i].pos, &EnemyZoffa[i].vel, &best, aim);

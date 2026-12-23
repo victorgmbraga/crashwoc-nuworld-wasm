@@ -8,13 +8,49 @@
 #include "port/names.h"
 #include "port/options.h"
 
+struct hdata_s {
+    s8 level[6];
+    s8 i_spl[2];
+    u8 barrier;
+    u8 i_gdeb;
+    short sfx;
+};
+
 /* Declared by no header. */
 extern struct game_s Game;
 extern struct ldata_s LData[44];
-extern s32 LANGUAGEOPTION;
+extern struct hdata_s HData[6];
+extern s32 LANGUAGEOPTION, Hub, last_hub;
 void NewLanguage(s32 lang);
 
 #define NW_LEVEL_BOSS 2
+#define NW_LEVEL_HUB 0x25
+
+_Static_assert(NW_LEVELS == sizeof(((struct game_s *)0)->level) / sizeof(struct level_s), "the save's levels");
+
+static int nw_menusave_grade_time(int level, int grade)
+{
+    return grade < (int)SDL_arraysize(LData->time) ? (int)LData[level].time[grade] : 0;
+}
+
+static void nw_menusave_rooms(NwProgress *p, const uint32_t *flags, int level)
+{
+    NwRoomFacts rooms[NW_ROOMS];
+    NwLevelTimes times[NW_LEVELS] = { 0 };
+    for (int r = 0; r < NW_ROOMS; r++) {
+        SDL_memcpy(rooms[r].level, HData[r].level, sizeof(rooms[r].level));
+        rooms[r].flags = Game.hub[r].flags;
+    }
+    for (int i = 0; i < NW_LEVELS; i++) {
+        times[i].best = (int)Game.level[i].time[0].itime;
+        for (int grade = 0; grade < NW_GRADE_COUNT; grade++) {
+            times[i].grade[grade] = nw_menusave_grade_time(i, grade);
+        }
+    }
+    const bool hub = level == NW_LEVEL_HUB;
+    nw_progress_rooms(p, nw_grades, rooms, flags, times, Game.relics);
+    nw_progress_start(p, level, hub ? Hub : -1, hub ? last_hub : -1);
+}
 
 void nw_menusave_progress(NwProgress *p, int level)
 {
@@ -26,6 +62,7 @@ void nw_menusave_progress(NwProgress *p, int level)
         flags[i] = g->level[i].flags;
     }
     nw_progress_count(p, nw_grades, NW_GRADE_COUNT, facts, flags, (int)SDL_arraysize(flags), level);
+    nw_menusave_rooms(p, flags, level);
     const char *name = nw_names_of(g);
     while (*name == ' ') {
         name++;

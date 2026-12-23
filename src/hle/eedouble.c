@@ -3,44 +3,34 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#if defined(__x86_64__) || defined(_M_X64)
-#include <xmmintrin.h>
+#include "hle/eefloat.h"
+#include "hle/fpmode.h"
 
 #pragma STDC FENV_ACCESS ON
 
-#define NW_NEAREST(type, expr) \
-    unsigned csr = _mm_getcsr(); \
-    _mm_setcsr(0x1F80); \
-    type r = (expr); \
-    _mm_setcsr(csr); \
-    return r
-#else
-#define NW_NEAREST(type, expr) return (expr)
-#endif
-
 double nw_sd_add(double a, double b)
 {
-    NW_NEAREST(double, a + b);
+    NW_NEAREST_OF(double, a + b, a == a && b == b);
 }
 
 double nw_sd_sub(double a, double b)
 {
-    NW_NEAREST(double, a - b);
+    NW_NEAREST_OF(double, a - b, a == a && b == b);
 }
 
 double nw_sd_mul(double a, double b)
 {
-    NW_NEAREST(double, a * b);
+    NW_NEAREST_OF(double, a * b, a == a && b == b);
 }
 
 double nw_sd_div(double a, double b)
 {
-    NW_NEAREST(double, a / b);
+    NW_NEAREST_OF(double, a / b, a == a && b == b);
 }
 
 double nw_sd_fma(double a, double b, double c)
 {
-    NW_NEAREST(double, fma(a, b, c));
+    NW_NEAREST_OF(double, fma(a, b, c), a == a && b == b && c == c);
 }
 
 float nw_sd_to_f32(double a)
@@ -56,6 +46,25 @@ float nw_sd_s64_to_f32(int64_t a)
 float nw_sd_u64_to_f32(uint64_t a)
 {
     NW_NEAREST(float, (float)a);
+}
+
+static float nw_ee_curve(float at, float t0, float t1, float dtime, float v0, float v1, float s0, float s1)
+{
+    double d = nw_ee_in(v0);
+    double dt = nw_ee_sub(nw_ee_in(t1), nw_ee_in(t0));
+    double u = nw_ee_mul(nw_ee_sub(nw_ee_in(at), nw_ee_in(t0)), nw_ee_in(dtime));
+    double b = nw_ee_mul(nw_ee_in(s0), dt);
+    double c = nw_ee_mul(nw_ee_in(s1), dt);
+    double a = nw_ee_sub(d, nw_ee_in(v1));
+    double val = nw_ee_add(nw_ee_add(nw_ee_add(a, a), b), c);
+    val = nw_ee_sub(nw_ee_sub(nw_ee_add(nw_ee_mul(u, val), nw_ee_mul(a, -3.0)), nw_ee_add(b, b)), c);
+    val = nw_ee_add(nw_ee_mul(u, nw_ee_add(nw_ee_mul(u, val), b)), d);
+    return nw_ee_out(val);
+}
+
+float nw_ee_hermite(float at, float t0, float t1, float dtime, float v0, float v1, float s0, float s1)
+{
+    NW_NEAREST(float, nw_ee_curve(at, t0, t1, dtime, v0, v1, s0, s1));
 }
 
 float nw_host_sinf(float x)

@@ -1,5 +1,18 @@
 --- a/src/game/vehicle.c
 +++ b/src/game/vehicle.c
+@@ -1327,9 +1327,9 @@ void ProcessWeatherBoss_a(struct weatherboss_s *wb)
+                 boltpos = *(struct nuvec_s *)&wb->locators[wb->fireside + 2]._30;
+                 side = (frand() < 0.5f) ? 0 : 1;
+                 FireWBBolt(&boltpos,
+-                           SetNuVecPntr(frandPN() * EYEBOLTFIRESCALEX,
+-                                        EYEBOLTFIREY + frandPN() * EYEBOLTFIRESCALEY,
+-                                        EYEBOLTFIRESPEED - Level_GliderSpeed),
++                           NW_EE_ARGS(SetNuVecPntr, frandPN() * EYEBOLTFIRESCALEX,
++                                      EYEBOLTFIREY + frandPN() * EYEBOLTFIRESCALEY,
++                                      EYEBOLTFIRESPEED - Level_GliderSpeed),
+                            side, 8.0f, wb->action);
+                 wb->fireside = (wb->fireside + 1) & 1;
+                 MyGameSfx(0x85, 0, EYEATTACKVOL);
 @@ -3892,12 +3892,12 @@ inline s32 PossIntersect(struct nuvec_s *PosA, struct nuvec_s *VelA, struct nuve
      MagVelA = NuVecMag(VelA);
      NuVecMag(&AV); /* result unused, but retail makes the call */
@@ -15,6 +28,24 @@
      if (Time > 0.0f && Time < MaxTime) {
          if (DotProduct(VelA, VelB) <= 0.0f) {
              return 1;
+@@ -4321,7 +4321,7 @@ s32 SafeFromCollisions(struct nuvec_s *pos)
+ struct zoffastart_s *FindZoffaRestartPoint(void)
+ {
+     struct nuvec_s rel;
+-    struct nuvec_s view;
++    struct nuvec_s view NW_HOST_INIT(((struct nuvec_s){ 0.0f, 0.0f, 0.0f }));
+     s32 i;
+     s32 safe;
+ 
+@@ -4806,7 +4806,7 @@ void MoveZoffaUFO(struct zoffa_s *ufo)
+             NuMtxSetRotationZ(&firemtx, ufo->roll * 182.04445f);
+             NuMtxRotateX(&firemtx, -ufo->pitch * 182.04445f);
+             NuMtxRotateY(&firemtx, (ufo->yaw + 180.0f) * 182.04445f);
+-            spread = SetNuVec((frand() - 0.25f) * 6.0f, (frand() - 0.5f) * 6.0f - ZoffaAlter, -80.0f);
++            spread = NW_EE_ARGS(SetNuVec, (frand() - 0.25f) * 6.0f, (frand() - 0.5f) * 6.0f - ZoffaAlter, -80.0f);
+             offset = SetNuVec(0.15f, 0.0f, -0.65f);
+             if (ufo->fireside & 1) {
+                 offset.x = -offset.x;
 @@ -8625,7 +8625,7 @@ void ProcessFireFlyIntro(void)
          GliderIntroCamPos.x = PlayerGlider.Position.x;
          GliderIntroCamPos.z = PlayerGlider.Position.z;

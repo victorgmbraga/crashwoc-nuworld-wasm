@@ -258,7 +258,7 @@ void nw_list_card_name(NwListCard *c, uint32_t id, NwRowText name)
 void nw_list_card_text(NwListCard *c, uint32_t element, uint32_t id, NwTone tone, const char *text)
 {
     const int lines = nw_paint_lines(c->p, NW_SLOT(c->screen, element, id), tone, NW_ALIGN_LEFT, 20.0f, c->left, c->y,
-                                     c->room, NW_CARD_LINE, NW_CARD_LINES, text);
+                                     c->room, NW_CARD_LINE, NW_CARD_LINES, text, false);
     c->y += NW_CARD_LINE * (float)(lines - 1) + nw_paint_cap(20.0f);
 }
 

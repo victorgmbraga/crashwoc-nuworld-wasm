@@ -1,0 +1,56 @@
+# Every call on the game thread that the system's C library answers (tools/softdouble.py sends it to
+# src/hle/eedouble.c): per source, each function with its call sites in that file's text. A build that differs stops.
+#
+# Windows' library and glibc are a float step apart for about 1 % of sinf's inputs, and one glibc differs from the
+# next, so nothing a replay has to reproduce may depend on such a call. A new one goes here either as outside the
+# simulation (it draws, or builds the hub), or as part of it with its inputs measured equal on every library.
+schema = 1
+
+[[unit]]
+source = "gen/nucore/nufpar.wrap.c"
+calls = { atof = 1 }
+simulation = true
+why = "the numbers in the disc's text files: both libraries round decimal text correctly, four million strings equal"
+
+[[unit]]
+source = "src/gameplay/jetpack.c"
+calls = { powf = 2 }
+simulation = true
+why = """every profile's own settings: the same bits on Windows with and without FMA3, on glibc 2.35 and 2.41 and on
+arm64; six of the 4406 inputs a custom slider reaches are a float step apart between Windows and glibc"""
+
+[[unit]]
+source = "src/gameplay/bosspics.c"
+calls = { atan2f = 1 }
+simulation = false
+why = "the hub: which boss room a picture hangs in"
+
+[[unit]]
+source = "src/gameplay/firefly.c"
+calls = { cosf = 1, sinf = 2 }
+simulation = false
+why = "draws the glider's lock ring"
+
+[[unit]]
+source = "src/gameplay/hitboxes.c"
+calls = { cosf = 1, sinf = 1 }
+simulation = false
+why = "draws the hitbox cylinders"
+
+[[unit]]
+source = "src/gameplay/menupaint.c"
+calls = { tanf = 1 }
+simulation = false
+why = "draws the native menus: a pixel's size from the camera's field of view"
+
+[[unit]]
+source = "src/gameplay/roomlook.c"
+calls = { atan2f = 3, fmodf = 4 }
+simulation = false
+why = "the hub: the room's colours and lights by direction"
+
+[[unit]]
+source = "src/port/scene.c"
+calls = { cosf = 2, sinf = 2 }
+simulation = false
+why = "the scene viewer's camera"
