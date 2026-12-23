@@ -93,6 +93,20 @@ complete when its `.nuworld-disc` stamp is written, last.
 content hash. The service worker caches the application (never the game's data, which is in OPFS already) and adds
 the COOP and COEP headers where the host cannot.
 
+### The disc
+
+`src/vfs/store.c` gives the game's files as streams from one of three places, and nothing above it knows which:
+
+- loose files in `disc/`, as on the desktop;
+- packed files, `<name>.nwz`, which the page's import writes: blocks of 128 KB, each deflated by itself (miniz) or left as it is
+  when that does not help. A read unpacks only the blocks it touches, and a stream keeps the last four, since the music's two
+  channels are read in turn;
+- the disc image itself, with `--disc IMAGE` (also on the desktop, for tests): the player's `File`, read in slices.
+
+With `--disc` the game checks the boot program and the names and sizes of the files at each start. The page has every file hashed
+(`--disc IMAGE --verify`) the first time, and again when the file's name, size or date changed. `web/link.js` keeps those three and,
+where the browser has them, the file's handle (IndexedDB).
+
 ### Files added
 
 | Path | |

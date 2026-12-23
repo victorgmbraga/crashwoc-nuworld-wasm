@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = ["index.html", "app.js", "files.js", "text.js", "probe.js", "touch.js", "zip.js", "style.css", "manifest.webmanifest"]
+PAGE = ["index.html", "app.js", "files.js", "link.js", "text.js", "probe.js", "touch.js", "zip.js", "style.css", "manifest.webmanifest"]
 
 
 def main():

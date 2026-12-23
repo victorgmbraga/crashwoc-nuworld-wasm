@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include "platform/paths.h"
+#include "vfs/store.h"
 
 #define NW_EXTRACT_CHUNK (1u << 20)
 
@@ -14,6 +15,7 @@ typedef struct NwCopy {
     uint64_t done;
     uint64_t total;
     uint8_t *buf;
+    NwPacker *packer; /* NULL: the files stay as they are */
 } NwCopy;
 
 static bool nw_extract_fail(const char *what, const char *path)
@@ -38,6 +40,13 @@ void nw_extract_in_place(bool on)
     nw_extract_direct = on;
 }
 
+static bool nw_extract_pack;
+
+void nw_extract_packed(bool on)
+{
+    nw_extract_pack = on;
+}
+
 static bool nw_extract_progress(NwCopy *c, size_t n)
 {
     c->done += n;
@@ -48,8 +57,8 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
 {
     uint8_t digest[NW_SHA256_SIZE];
     NwSha256 sha;
-    char *dest = nw_extract_path(dir, e->path);
-    if (!dest) {
+    char *dest = NULL;
+    if (SDL_asprintf(&dest, "%s%s%s", dir, e->path, c->packer ? NW_STORE_PACKED : "") < 0) {
         return false;
     }
 
@@ -61,12 +70,16 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     if (ok && !out) {
         ok = nw_extract_fail("cannot create", dest);
     }
+    NwPack *pack = ok && c->packer ? nw_pack_begin(c->packer, out, f->size) : NULL;
+    if (ok && c->packer && !pack) {
+        ok = nw_extract_fail("cannot write", dest);
+    }
 
     nw_sha256_init(&sha);
     for (uint64_t offset = 0; ok && offset < f->size;) {
         size_t n = f->size - offset < NW_EXTRACT_CHUNK ? (size_t)(f->size - offset) : NW_EXTRACT_CHUNK;
         ok = nw_iso_read(disc, f, offset, c->buf, n);
-        if (ok && SDL_WriteIO(out, c->buf, n) != n) {
+        if (ok && !(pack ? nw_pack_write(pack, c->buf, n) : SDL_WriteIO(out, c->buf, n) == n)) {
             ok = nw_extract_fail("cannot write", dest);
         }
         if (ok) {
@@ -74,6 +87,9 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
             offset += n;
             ok = nw_extract_progress(c, n);
         }
+    }
+    if (pack && !nw_pack_end(pack) && ok) {
+        ok = nw_extract_fail("cannot write", dest);
     }
     if (out && !SDL_CloseIO(out) && ok) {
         ok = nw_extract_fail("cannot write", dest);
@@ -124,7 +140,7 @@ static bool nw_extract_swap(const char *partial, const char *final, const char *
 const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
                                   NwProgressFn fn, void *user)
 {
-    NwCopy c = { fn, user, 0, 0, NULL };
+    NwCopy c = { fn, user, 0, 0, NULL, NULL };
     size_t files = 0;
 
     const NwManifest *m = nw_verify_identity(disc, iso, known);
@@ -143,7 +159,8 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
     char *old = nw_extract_path(root, NW_DISC_DIR ".old");
     char *dir = partial ? nw_paths_dir(partial, NULL, false) : NULL;
     c.buf = SDL_malloc(NW_EXTRACT_CHUNK);
-    bool ok = partial && final && old && dir && c.buf && nw_paths_remove_tree(partial);
+    c.packer = nw_extract_pack ? nw_packer_create() : NULL;
+    bool ok = partial && final && old && dir && c.buf && (c.packer || !nw_extract_pack) && nw_paths_remove_tree(partial);
     ok = ok && (SDL_CreateDirectory(partial) || nw_extract_fail("cannot create", partial));
     for (size_t i = 0; ok && i < m->count; i++) {
         const NwManifestEntry *e = &m->entries[i];
@@ -159,6 +176,7 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
         SDL_SetError("%s", why);
     }
 
+    nw_packer_destroy(c.packer);
     SDL_free(c.buf);
     SDL_free(dir);
     SDL_free(old);
@@ -169,6 +187,9 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
 
 bool nw_extract_has_disc(const char *root)
 {
+    if (nw_store_image()) {
+        return true;
+    }
     char *stamp = nw_extract_path(root, NW_DISC_DIR "/" NW_DISC_STAMP);
     bool found = stamp && SDL_GetPathInfo(stamp, NULL);
     SDL_free(stamp);
@@ -190,6 +211,9 @@ static void nw_extract_field(const char *text, const char *key, char *out, size_
 
 const NwManifest *nw_extract_manifest(const char *root, const NwManifest *const *known)
 {
+    if (nw_store_image()) {
+        return nw_store_image();
+    }
     char *dir = nw_extract_path(root, NW_DISC_DIR "/");
     char *stamp = dir ? nw_extract_path(dir, NW_DISC_STAMP) : NULL;
     char *text = NULL, boot[64], ver[32];
@@ -217,9 +241,28 @@ const NwManifest *nw_extract_manifest(const char *root, const NwManifest *const 
     return m;
 }
 
+static SDL_IOStream *nw_extract_open(const char *dir, const char *name)
+{
+    char *path = nw_extract_path(dir, name), *packed = NULL;
+    SDL_IOStream *in = path && SDL_GetPathInfo(path, NULL) ? nw_store_open(path) : NULL;
+    if (!in && path && SDL_asprintf(&packed, "%s" NW_STORE_PACKED, path) >= 0) {
+        if (SDL_GetPathInfo(packed, NULL)) {
+            in = nw_store_open(packed);
+        } else {
+            SDL_SetError("%s is missing", name);
+        }
+    }
+    SDL_free(packed);
+    SDL_free(path);
+    return in;
+}
+
 bool nw_extract_verify(const char *root, const NwManifest *m, NwProgressFn fn, void *user)
 {
-    NwCopy c = { fn, user, 0, 0, NULL };
+    if (nw_store_image()) {
+        return nw_store_verify_image(fn, user);
+    }
+    NwCopy c = { fn, user, 0, 0, NULL, NULL };
     char *dir = nw_extract_path(root, NW_DISC_DIR "/");
     char *stamp = dir ? nw_extract_path(dir, NW_DISC_STAMP) : NULL;
     bool ok = stamp != NULL;
@@ -242,11 +285,9 @@ bool nw_extract_verify(const char *root, const NwManifest *m, NwProgressFn fn, v
         if (e->flags & NW_MANIFEST_SKIP) {
             continue;
         }
-        char *path = nw_extract_path(dir, e->path);
-        SDL_IOStream *in = path ? SDL_IOFromFile(path, "rb") : NULL;
-        SDL_free(path);
+        SDL_IOStream *in = nw_extract_open(dir, e->path);
         if (!in) {
-            ok = SDL_SetError("%s is missing", e->path);
+            ok = false;
             break;
         }
         Sint64 size = SDL_GetIOSize(in);

@@ -6,10 +6,16 @@ A static page; nothing runs on the server and nothing the player picks leaves th
 
 ## Playing
 
-1. Open the page and press **Import disc…**. Pick your own copy of the PS2 game: an `.iso`, or a `.bin` with its `.cue`
-   (USA v1.00 and v1.01, PAL v2.01: the same discs as on the desktop).
-2. The files are read in place, checked and copied into the browser's private storage (about 420 MB).
-3. Press **Play**.
+1. Open the page and give it your own copy of the PS2 game: an `.iso`, or a `.bin` with its `.cue`
+   (USA v1.00 and v1.01, PAL v2.01: the same discs as on the desktop). There are two ways:
+   - **Import disc…** checks the files and keeps a packed copy in the browser's private storage: 340 MB for USA v1.00
+     (437 unpacked), about 390 for PAL. The disc image is not needed again.
+   - **Play without copying…** checks the image once and then reads the game from it. It takes no space, but the file has to
+     stay on the device. Chrome and Edge remember it and ask for permission; Firefox and Safari need it picked again each time the
+     page is opened.
+2. Press **Play**.
+
+A disc that an older version of the page imported unpacked still works; import it again to have it packed.
 
 | | Keyboard |
 |---|---|
@@ -53,6 +59,7 @@ tools/web/build.sh release all
 cd web/tests && npm ci && npx playwright install
 npx playwright test shell                                           # the page; no disc needed
 NUWORLD_TEST_DATA=/path/to/data/disc npx playwright test      # and the game
+NUWORLD_TEST_ISO=/path/to/disc.iso npx playwright test disc   # importing a real image, and playing from it
 ```
 
 `NUWORLD_TEST_DATA` is the `disc` folder of a data folder with an imported disc, as for the desktop's tests; the C tests

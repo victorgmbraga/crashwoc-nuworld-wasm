@@ -108,3 +108,21 @@ test.describe('installed', () => {
     await expect(page.locator('#message')).toBeVisible({ timeout: 30000 });
   });
 });
+
+test.describe('without a copy', () => {
+  test.use({ profile: 'link' });
+
+  test('refuses a file that is no disc and links nothing', async ({ page, server }) => {
+    await page.addInitScript(() => { delete globalThis.showOpenFilePicker; }); // no test can use its dialog
+    await page.goto(server.url);
+    await ready(page);
+    const chooser = page.waitForEvent('filechooser');
+    await page.click('#link');
+    await (await chooser).setFiles({ name: 'holiday.iso', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3 << 20, 7) });
+    await expect(page.locator('#message')).toBeVisible({ timeout: 30000 });
+    expect(await page.locator('#message').textContent()).toMatch(/disc|ISO|image/i);
+    await expect(page.locator('#play')).toBeDisabled();
+    await expect(page.locator('#linked')).toBeHidden();
+    expect(await call(page, { op: 'list' })).toEqual([]);
+  });
+});

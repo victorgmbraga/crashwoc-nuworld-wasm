@@ -10,6 +10,7 @@ State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `
 - [x] M4 page, `requestAnimationFrame` loop, storage, import, export, saves
 - [x] M5 keyboard, gamepad, touch, sound, full screen, offline use
 - [x] M6 measurements, optimisation, browser tests, workflow, documents
+- [x] M7 less storage: packed import, and play from the disc image without a copy
 
 ## Decisions
 - Emscripten 6.0.12, pinned; `PROXY_TO_PTHREAD` + OffscreenCanvas + WASMFS/OPFS; no Asyncify.

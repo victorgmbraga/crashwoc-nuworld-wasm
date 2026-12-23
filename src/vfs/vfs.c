@@ -7,6 +7,7 @@
 #include "platform/paths.h"
 #include "vfs/dat.h"
 #include "vfs/extract.h"
+#include "vfs/store.h"
 
 struct NwVfsFile {
     SDL_IOStream *io;
@@ -18,6 +19,7 @@ typedef struct NwVfsScan {
     size_t cap;
     char rel[NW_VFS_PATH_MAX];
     size_t rel_len;
+    bool packed; /* <name>.nwz is <name> */
 } NwVfsScan;
 
 bool nw_vfs_map(const char *game_path, NwVfsDevice *device, char out[NW_VFS_PATH_MAX])
@@ -106,6 +108,10 @@ static bool nw_vfs_add(NwVfsScan *s, const char *name)
     for (char *c = e->key; *c; c++) {
         *c = (char)SDL_toupper((unsigned char)*c);
     }
+    size_t len = SDL_strlen(e->path), ext = sizeof(NW_STORE_PACKED) - 1;
+    if (s->packed && len > ext && SDL_strcmp(e->path + len - ext, NW_STORE_PACKED) == 0) {
+        e->key[len - ext] = '\0';
+    }
     m->count++;
     return true;
 }
@@ -171,7 +177,7 @@ bool nw_vfs_mount(NwVfs *vfs, NwVfsSlot slot, const char *dir)
         return SDL_SetError("%s is not a folder", dir);
     }
 
-    NwVfsScan s = { m, 0, "", 0 };
+    NwVfsScan s = { m, 0, "", 0, slot == NW_VFS_DISC };
     m->root = nw_paths_dir(dir, NULL, false);
     bool ok = m->root && SDL_EnumerateDirectory(m->root, nw_vfs_scan, &s);
     if (ok) {
@@ -188,13 +194,28 @@ bool nw_vfs_mount(NwVfs *vfs, NwVfsSlot slot, const char *dir)
     return ok;
 }
 
+/* The manifest's files, which are the image's. */
+static bool nw_vfs_mount_image(NwVfs *vfs)
+{
+    NwVfsMount *m = &vfs->mounts[NW_VFS_DISC];
+    NwVfsScan s = { m, 0, "", 0, false };
+    m->root = SDL_strdup(NW_STORE_IMAGE);
+    bool ok = m->root != NULL;
+    for (size_t i = 0; ok && i < vfs->manifest->count; i++) {
+        const NwManifestEntry *e = &vfs->manifest->entries[i];
+        ok = (e->flags & NW_MANIFEST_SKIP) || nw_vfs_add(&s, e->path);
+    }
+    SDL_qsort(m->entries, m->count, sizeof(*m->entries), nw_vfs_cmp);
+    return ok;
+}
+
 bool nw_vfs_init(NwVfs *vfs, const char *root)
 {
     char *disc = nw_paths_dir(root, NW_DISC_DIR, false);
 
     SDL_zerop(vfs);
     vfs->manifest = disc ? nw_extract_manifest(root, nw_disc_manifests) : NULL;
-    bool ok = vfs->manifest && nw_vfs_mount(vfs, NW_VFS_DISC, disc);
+    bool ok = vfs->manifest && (nw_store_image() ? nw_vfs_mount_image(vfs) : nw_vfs_mount(vfs, NW_VFS_DISC, disc));
     vfs->host0 = ok ? nw_paths_dir(root, "host0", false) : NULL;
     ok = ok && vfs->host0;
     SDL_free(disc);
@@ -430,7 +451,7 @@ NwVfsFile *nw_vfs_open(const NwVfs *vfs, const char *game_path, NwVfsMode mode)
             return NULL;
         }
     }
-    SDL_IOStream *io = SDL_IOFromFile(path, modes[mode]);
+    SDL_IOStream *io = device == NW_VFS_CDROM ? nw_store_open(path) : SDL_IOFromFile(path, modes[mode]);
     SDL_free(path);
     NwVfsFile *f = io ? SDL_calloc(1, sizeof(*f)) : NULL;
     if (!f) {

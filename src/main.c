@@ -21,6 +21,7 @@
 #include "platform/prompts.h"
 #include "platform/update.h"
 #include "vfs/extract.h"
+#include "vfs/store.h"
 #ifdef NW_WITH_GAME
 #include "data/image.h"
 #include "frontend/cheatpanel.h"
@@ -143,7 +144,11 @@ static int nw_verify(const char *data_dir)
         return 1;
     }
 
-    printf("Verifying %s" NW_DISC_DIR "/\n", root);
+    if (nw_store_image()) {
+        printf("Verifying the disc image\n");
+    } else {
+        printf("Verifying %s" NW_DISC_DIR "/\n", root);
+    }
     const NwManifest *m = nw_extract_manifest(root, nw_disc_manifests);
     bool ok = m && nw_extract_verify(root, m, nw_print_progress, &percent);
     if (percent >= 0) {
@@ -1782,7 +1787,7 @@ static int nw_setup(const char *data_dir, int max_frames, NwPlatform *window)
 int main(int argc, char *argv[])
 {
     int max_frames = 0; /* 0 = run until the window is closed */
-    const char *import = NULL, *import_save = NULL, *data_dir = NULL, *scene = NULL, *scene_check = NULL;
+    const char *import = NULL, *image = NULL, *import_save = NULL, *data_dir = NULL, *scene = NULL, *scene_check = NULL;
     const char *export_card = NULL, *export_slots = NULL;
     const char *capture = NULL, *capture_dir = NULL;
     const char *dump = NULL, *dump_dir = NULL;
@@ -1801,6 +1806,7 @@ int main(int argc, char *argv[])
 #ifdef __EMSCRIPTEN__
     nw_web_mount(argc, argv);
     nw_extract_in_place(true);
+    nw_extract_packed(true);
 #endif
     nw_log_init(argc, argv);
     nw_update_args(argc, argv);
@@ -1809,7 +1815,8 @@ int main(int argc, char *argv[])
             printf(NW_APP_NAME " %s\n", nw_build_id);
             return 0;
         }
-        if ((strcmp(argv[i], "--import") == 0 || strcmp(argv[i], "--import-save") == 0 ||
+        if ((strcmp(argv[i], "--import") == 0 || strcmp(argv[i], "--disc") == 0 ||
+             strcmp(argv[i], "--import-save") == 0 ||
              strcmp(argv[i], "--data-dir") == 0 ||
              strcmp(argv[i], "--scene-check") == 0 || strcmp(argv[i], "--capture") == 0 ||
              strcmp(argv[i], "--capture-dir") == 0 || strcmp(argv[i], "--hardware-speed") == 0 ||
@@ -1832,6 +1839,8 @@ int main(int argc, char *argv[])
             max_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--import") == 0) {
             import = argv[++i];
+        } else if (strcmp(argv[i], "--disc") == 0) {
+            image = argv[++i];
         } else if (strcmp(argv[i], "--import-save") == 0) {
             import_save = argv[++i];
         } else if (strcmp(argv[i], "--export-save") == 0) {
@@ -1953,6 +1962,10 @@ int main(int argc, char *argv[])
                              scene || scene_check || verify || import || import_save || export_card)) {
         fprintf(stderr, NW_APP_NAME ": --overlay is for the game window only\n");
         return 2;
+    }
+    if (image && (import || !nw_store_use_image(image, nw_disc_manifests))) {
+        fprintf(stderr, NW_APP_NAME ": --disc %s: %s\n", image, import ? "not with --import" : SDL_GetError());
+        return 1;
     }
     if (import) {
         return nw_import(import, data_dir);
