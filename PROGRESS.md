@@ -1,6 +1,6 @@
 # Progress of the web port
 
-State on 2026-12-22: works in Chromium and Firefox. The code is on the `feat/web-port` branch; it is not merged, and the site is not hosted anywhere.
+State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `main`; the site is not hosted anywhere. This fork's CI does not build the Windows and Linux versions.
 
 ## Milestones
 - [x] M0 audit, desktop baseline (87 of 87 tests)
