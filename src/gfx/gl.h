@@ -328,7 +328,9 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 typedef enum NwGlDialect {
     NW_GL_33, /* OpenGL 3.3 core: Windows, Linux */
     NW_GL_41, /* OpenGL 4.1 core: macOS */
+#ifdef NW_GL21
     NW_GL_21, /* OpenGL 2.1: the Mali-450, NUWORLD_GL21 builds only (gfx/vu21.c) */
+#endif
     NW_GL_ES, /* OpenGL ES 3.2: Android; WebGL 2, which is ES 3.0: browsers */
     NW_GL_DIALECTS
 } NwGlDialect;

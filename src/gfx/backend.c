@@ -81,10 +81,12 @@ static struct {
     uint32_t nsil;
     NwGpuJob *live;     /* the uploads whose objects are not freed yet, for a new context */
     uint32_t nlive, livecap;
+#ifdef NW_GL21
     uint32_t *pose;     /* GL 2.1: per command, its skin's first vertex in pose_vbo; UINT32_MAX none */
     uint32_t posecap, posevcap;
     NwVu21SkinVertex *posed;
     GLuint pose_vbo;
+#endif
     int front_reads; /* frames the front buffer is still copied for; -1: always */
 } nw_be;
 
