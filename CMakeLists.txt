@@ -25,6 +25,7 @@ option(NUWORLD_TESTS "Build the C tests (ctest)" ON)
 option(NUWORLD_DECOMP "Generate and compile the decomp units (needs Python 3.11+ with libclang)" ON)
 option(NUWORLD_FUZZ "Build the libFuzzer targets for the VFS readers and the loaders (clang on Linux)" OFF)
 option(NUWORLD_SANITIZE "Build the port, the decomp and the tests with ASan and UBSan (clang)" OFF)
+option(NUWORLD_GL21 "Draw with OpenGL 2.1 for the Mali-450 (prototype: gfx/vu21.c)" OFF)
 set(NUWORLD_TAG "BETA" CACHE STRING "Release tag in the build ID (empty for a release without one)")
 
 if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
@@ -67,6 +68,9 @@ else()
 endif()
 
 # After SDL: everything from here on, the decomp included.
+if(NUWORLD_GL21)
+  add_compile_definitions(NW_GL21)
+endif()
 if(NUWORLD_FUZZ)
   add_compile_options(-fsanitize=fuzzer-no-link)
 endif()
@@ -145,7 +149,8 @@ add_executable(crashwoc-nuworld
   src/platform/log.c
   src/platform/platform.c
   src/gfx/gl.c
-  src/gfx/vu.c
+  $<IF:$<BOOL:${NUWORLD_GL21}>,src/gfx/vu21.c,src/gfx/vu.c>
+  $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>
   src/frontend/debug.cpp
   src/frontend/help.c
   src/frontend/ui.cpp
@@ -336,7 +341,8 @@ target_include_directories(nuworld_updater PUBLIC src)
 target_compile_options(nuworld_updater PRIVATE -Wall -Wextra)
 target_link_libraries(nuworld_updater PUBLIC nuworld_updater_deps nuworld_port nuworld_save nuworld_vfs)
 
-add_executable(nuworld-updater src/updater/main.cpp src/frontend/ui.cpp src/gfx/gl.c)
+add_executable(nuworld-updater src/updater/main.cpp src/frontend/ui.cpp src/gfx/gl.c
+  $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>)
 set_target_properties(nuworld-updater PROPERTIES OUTPUT_NAME NuWorldUpdater)
 target_include_directories(nuworld-updater PRIVATE src)
 target_compile_options(nuworld-updater PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)

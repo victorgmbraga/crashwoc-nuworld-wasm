@@ -75,6 +75,7 @@ static struct {
     uint32_t nsil;
     NwGpuJob *live;     /* the uploads whose objects are not freed yet, for a new context */
     uint32_t nlive, livecap;
+    int front_reads; /* frames the front buffer is still copied for; -1: always */
 } nw_be;
 
 /* Where the ordering tables' indices go up: the element binding is a vertex array's, and a core context has none to begin
@@ -125,6 +126,25 @@ static void nw_be_screenshot(void *user)
 }
 
 
+#ifdef NW_GL21
+static const char nw_be_present_vs[] =
+    "attribute vec2 a_pos;\n"
+    "uniform vec4 u_rect;\n" /* in texture coordinates */
+    "varying vec2 v_uv;\n"
+    "void main()\n"
+    "{\n"
+    "    v_uv = mix(u_rect.xy, u_rect.zw, a_pos);\n"
+    "    gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+static const char nw_be_present_fs[] =
+    "uniform sampler2D u_surf;\n"
+    "varying vec2 v_uv;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_FragColor = vec4(texture2D(u_surf, v_uv).rgb, 1.0);\n"
+    "}\n";
+#else
 static const char nw_be_present_vs[] =
     "uniform vec4 u_rect;\n"
     "out vec2 v_pos;\n"
@@ -153,6 +173,7 @@ static const char nw_be_present_fs[] =
     "    o_col = vec4(mix(mix(texel(i), texel(i + ivec2(1, 0)), f.x),\n"
     "                     mix(texel(i + ivec2(0, 1)), texel(i + ivec2(1, 1)), f.x), f.y), 1.0);\n"
     "}\n";
+#endif
 
 static bool nw_be_present_init(void)
 {
@@ -173,6 +194,9 @@ static bool nw_be_present_init(void)
         glDeleteShader(s);
     }
     if (ok) {
+#ifdef NW_GL21
+        glBindAttribLocation(p, 0, "a_pos");
+#endif
         glLinkProgram(p);
         glGetProgramiv(p, GL_LINK_STATUS, &ok);
         if (!ok) {
@@ -187,12 +211,23 @@ static bool nw_be_present_init(void)
     glUseProgram(p);
     glUniform1i(glGetUniformLocation(p, "u_surf"), 2);
     glGenVertexArrays(1, &nw_be.present_vao);
+#ifdef NW_GL21
+    static const float corner[8] = { 0, 0, 1, 0, 0, 1, 1, 1 };
+    GLuint vbo;
+    glUniform1i(glGetUniformLocation(p, "u_surf"), 0);
+    glGenBuffers(1, &vbo);
+    glBindVertexArray(nw_be.present_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(corner), corner, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+#endif
     return true;
 }
 
 static bool nw_be_init(void)
 {
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NW_GL21)
     nw_glc_reset();
 #endif
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &nw_be.max_tex);
@@ -203,6 +238,11 @@ static bool nw_be_init(void)
 bool nw_backend_init(void)
 {
     nw_be.opts.scale = 1;
+#ifdef NW_GL21
+    nw_be.front_reads = 0;
+#else
+    nw_be.front_reads = -1;
+#endif
     return nw_be_init();
 }
 
@@ -517,6 +557,7 @@ bool nw_backend_restore(void)
     nw_be.wireframe = wireframe;
     nw_be.shown_w = shown_w;
     nw_be.shown_h = shown_h;
+    nw_be.front_reads = -1;
     if (!nw_be_init()) {
         return false;
     }
@@ -654,6 +695,9 @@ static const NwVuTexture *nw_be_surf_tex(const NwSurf *surf, bool tcc)
     NwBeSurf *s = NULL;
     for (uint32_t i = 0; i < nw_be.nsurf && !s; i++) {
         s = nw_be.surf[i].addr == surf->addr && nw_be.surf[i].fbo ? &nw_be.surf[i] : NULL;
+    }
+    if (surf->addr == NW_SURF_FRONT) {
+        nw_be.front_reads = 60;
     }
     if (!s) {
         return NULL;
@@ -1059,6 +1103,11 @@ static void nw_be_silhouettes(const NwPacket *p)
 
 static void nw_be_tris(const NwPacket *p, const NwCmd *c)
 {
+#ifdef NW_GL21
+    if (c->zclut || c->stencil || c->silhouette) { /* fog, lights and shadows: not in the prototype */
+        return;
+    }
+#endif
     NwVuObject o;
     NwVuProgram program = NW_VU_TRICU;
     if (c->mode == NW_VERTS_GS) {
@@ -1099,7 +1148,9 @@ static void nw_be_tris(const NwPacket *p, const NwCmd *c)
     }
     if (c->exact) {
         /* a draw that reads the target has its copy already */
+#ifndef NW_GL21 /* the GPU's blend, whose As stops at 1.0 */
         m.dst = m.tex && nw_be.copy.tex && m.tex->index == nw_be.copy.tex ? m.tex : nw_be_dst();
+#endif
     }
     NwVuTexture clut;
     if (c->clut && c->clut->gl.clut && m.tex && m.tex->clut) {
@@ -1398,6 +1449,11 @@ static void nw_be_draw(const NwPacket *p, const NwCmd *c)
         nw_be_undrawn(mpg, false);
         return;
     }
+#ifdef NW_GL21
+    if (!nw_vu21_draws(program)) {
+        return;
+    }
+#endif
     NwGemInfo gem;
     NwGemRole role = nw_be_gem_of(p, c, &gem);
     if (role == NW_GEM_HIDE || nw_be_gem_hold(p, c)) {
@@ -1530,8 +1586,10 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     nw_crash_phase("upload the frame's rects, verts, particles and palettes", 0, 0);
     nw_be_rects(p);
     nw_be_verts(p);
+#ifndef NW_GL21
     nw_be_ptls(p);
     nw_be_pool(p);
+#endif
     if (p->nidx) {
         if (!nw_be.ot_ibo) {
             glGenBuffers(1, &nw_be.ot_ibo);
@@ -1541,7 +1599,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
         glBufferData(NW_BE_OT_UPLOAD, (GLsizeiptr)p->nidx * (GLsizeiptr)sizeof(uint32_t), p->idx,
                      GL_STREAM_DRAW);
     }
+#ifndef NW_GL21
     nw_be_silhouettes(p);
+#endif
     if (nw_be.nsil) {
         nw_be_bind(back, nw_be.shown_w, nw_be.shown_h);
         glEnable(GL_DEPTH_TEST);
@@ -1577,10 +1637,14 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             nw_be_tris(p, c);
             break;
         case NW_CMD_PARTICLES:
+#ifndef NW_GL21
             nw_be_particles(p, c);
+#endif
             break;
         case NW_CMD_VOLUMES:
+#ifndef NW_GL21
             nw_be_volumes(c);
+#endif
             break;
         case NW_CMD_WAVES:
             if (c->first < p->nwaves) {
@@ -1592,7 +1656,11 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     nw_be_gems_flush(p, NULL);
     nw_gl_wireframe(false);
     nw_be_resolve(back);
-    NwBeSurf *front = nw_be_surf(NW_SURF_FRONT, back->tw, back->th);
+    NwBeSurf *front = NULL;
+    if (nw_be.front_reads != 0) { /* a full-screen copy: only while something reads it */
+        nw_be.front_reads--;
+        front = nw_be_surf(NW_SURF_FRONT, back->tw, back->th);
+    }
     if (front) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, back->fbo);
         glBlitFramebuffer(0, 0, back->tw * back->n, back->th * back->n, 0, 0, front->tw * front->n,
@@ -1614,6 +1682,10 @@ static int nw_be_log2(int n)
 void nw_backend_set_options(const NwRenderOptions *o)
 {
     nw_be.opts = *o;
+#ifdef NW_GL21
+    nw_be.opts.gems = false;
+    nw_be.opts.msaa = 0;
+#endif
     nw_vu_filter(o->filter);
 }
 
@@ -1655,6 +1727,24 @@ static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, i
     while (level < 12 && (bw * n) >> (level + 1) >= w && (bh * n) >> (level + 1) >= h) {
         level++;
     }
+#ifdef NW_GL21
+    GLint filter = w % (bw * n) || h % (bh * n) ? GL_LINEAR : GL_NEAREST; /* whole pixels stay sharp */
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(x, y, w, h);
+    nw_vu_unbound();
+    nw_vu_bind(0, back->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glUseProgram(nw_be.present_prog);
+    glUniform4f(nw_be.present_rect, 0.0f, 1.0f - (float)bh / (float)back->th, (float)bw / (float)back->tw, 1.0f);
+    glBindVertexArray(nw_be.present_vao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return;
+#endif
     glActiveTexture(GL_TEXTURE0 + 2);
     glBindTexture(GL_TEXTURE_2D, back->tex);
     if (level) {
@@ -1673,8 +1763,72 @@ static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, i
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+#ifdef NW_GL21
+/* NW_UNSHOWN=1: frames are finished but not shown, to measure past the display's rate. */
+bool nw_backend_unshown(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = SDL_getenv("NW_UNSHOWN") != NULL;
+    }
+    return on;
+}
+
+/* NW_PERF=file: a line every five seconds. own: this thread's time in here, without the swap that waits for the GPU. */
+static void nw_be_perf(const NwPacket *p, uint64_t entered)
+{
+    static FILE *out;
+    static bool asked;
+    static uint64_t since, last, own, gpu, worst, seq;
+    static uint32_t frames, packets, cmds, late, steps, made;
+    extern int FRAMES; /* the vblanks the game's step makes up for */
+    if (!asked) {
+        const char *path = SDL_getenv("NW_PERF");
+        out = path ? fopen(path, "w") : NULL;
+        asked = true;
+    }
+    if (!out) {
+        return;
+    }
+    uint64_t now = SDL_GetTicksNS();
+    if (last && entered - last > worst) {
+        worst = entered - last;
+    }
+    late += last && entered - last > 34 * SDL_NS_PER_MS;
+    last = entered;
+    own += now - entered;
+    if (nw_backend_unshown()) { /* the GPU's part alone, without the display's wait */
+        glFinish();
+        gpu += SDL_GetTicksNS() - now;
+    }
+    frames++;
+    if (p && p->seq != seq) {
+        made += seq ? (uint32_t)(p->seq - seq) : 1; /* with those no frame showed */
+        steps += (uint32_t)(seq ? p->seq - seq : 1) * (uint32_t)FRAMES;
+        seq = p->seq;
+        packets++;
+        cmds += p->ncmds;
+    }
+    if (!since) {
+        since = now;
+    } else if (now - since >= 5 * SDL_NS_PER_SECOND) {
+        double s = (double)(now - since) / 1e9;
+        fprintf(out, "%6.1f fps  %6.1f jogo/s  veloc %3.0f%%  %5.1f ms cpu/quadro  %5.1f ms gpu  pior %5.1f ms  %u acima de 34 ms  %u cmds\n",
+                frames / s, made / s, 100.0 * steps / (60.0 * s), (double)own / 1e6 / frames, (double)gpu / 1e6 / frames, (double)worst / 1e6, late,
+                packets ? cmds / packets : 0);
+        fflush(out);
+        since = now;
+        own = gpu = worst = 0;
+        frames = packets = cmds = late = steps = made = 0;
+    }
+}
+#endif
+
 const NwPacket *nw_backend_frame(int width, int height, double now)
 {
+#ifdef NW_GL21
+    uint64_t entered = SDL_GetTicksNS();
+#endif
     const NwPacket *prev;
     const NwPacket *p = nw_packet_take_pair(&prev);
     const NwPacket *run = p;
@@ -1740,5 +1894,8 @@ const NwPacket *nw_backend_frame(int width, int height, double now)
         nw_be.checked = true;
     }
     nw_crash_phase("between frames", 0, 0);
+#ifdef NW_GL21
+    nw_be_perf(p && nw_be.drawn == p->seq ? p : NULL, entered);
+#endif
     return p;
 }

@@ -1298,6 +1298,11 @@ static bool nw_boot_frame(NwBoot *b)
     nw_backend_frame(width, height, b->settings.interpolation ? nw_game_edge_time() : -1.0);
     nw_menupaint_scale(nw_backend_scale());
     nw_debug_frame();
+#ifdef NW_GL21
+    if (nw_backend_unshown()) {
+        return b->running;
+    }
+#endif
     SDL_GL_SwapWindow(b->platform.window);
     return b->running;
 }

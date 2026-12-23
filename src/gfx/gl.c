@@ -22,6 +22,7 @@ static const struct {
 } nw_gl_dialects[NW_GL_DIALECTS] = {
     [NW_GL_33] = { "OpenGL 3.3", "3.3", "#version 330 core\n", 3, 3, SDL_GL_CONTEXT_PROFILE_CORE },
     [NW_GL_41] = { "OpenGL 4.1", "4.1", "#version 410 core\n", 4, 1, SDL_GL_CONTEXT_PROFILE_CORE },
+    [NW_GL_21] = { "OpenGL 2.1", "2.1", "#version 120\n", 2, 1, 0 },
 #ifdef __EMSCRIPTEN__
     [NW_GL_ES] = { "WebGL 2", "es",
                    "#version 300 es\n"
@@ -44,6 +45,8 @@ static const struct {
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(__EMSCRIPTEN__)
 static NwGlDialect nw_gl = NW_GL_ES;
+#elif defined(NW_GL21)
+static NwGlDialect nw_gl = NW_GL_21;
 #elif defined(SDL_PLATFORM_MACOS)
 static NwGlDialect nw_gl = NW_GL_41;
 #else

@@ -94,6 +94,8 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_LINEAR_MIPMAP_LINEAR 0x2703
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_MIN_FILTER 0x2801
+#define GL_LINEAR_MIPMAP_NEAREST 0x2701
+#define GL_REPEAT 0x2901
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -221,7 +223,10 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glFramebufferRenderbuffer, \
         (GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer)) \
     X(void, glBlitFramebuffer, (GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, \
-        GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter))
+        GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)) \
+    X(void, glBindAttribLocation, (GLuint program, GLuint index, const GLchar *name)) \
+    X(void, glFinish, (void)) \
+    X(void, glUniform1f, (GLint location, GLfloat v0))
 
 #define NW_GL_DECLARE(ret, name, params) \
     typedef ret (NW_GLAPI *PFN_nw_##name) params; \
@@ -309,11 +314,18 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glRenderbufferStorageMultisample nw_glRenderbufferStorageMultisample
 #define glFramebufferRenderbuffer nw_glFramebufferRenderbuffer
 #define glBlitFramebuffer nw_glBlitFramebuffer
+#define glBindAttribLocation nw_glBindAttribLocation
+#define glUniform1f nw_glUniform1f
+#define glFinish nw_glFinish
+#ifdef NW_GL21
+#include "web/glcache.h" /* the driver's own checks cost the Cortex-A53 as much as a browser's */
+#endif
 #endif
 
 typedef enum NwGlDialect {
     NW_GL_33, /* OpenGL 3.3 core: Windows, Linux */
     NW_GL_41, /* OpenGL 4.1 core: macOS */
+    NW_GL_21, /* OpenGL 2.1: the Mali-450, NUWORLD_GL21 builds only (gfx/vu21.c) */
     NW_GL_ES, /* OpenGL ES 3.2: Android; WebGL 2, which is ES 3.0: browsers */
     NW_GL_DIALECTS
 } NwGlDialect;

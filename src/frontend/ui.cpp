@@ -4,7 +4,7 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NW_GL21)
 extern "C" void nw_glc_forget(void); /* web/glcache.h */
 #endif
 
@@ -161,7 +161,7 @@ void nw_ui_end(void)
 {
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(NW_GL21)
     nw_glc_forget();
 #endif
 }
