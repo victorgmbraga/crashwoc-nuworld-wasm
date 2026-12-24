@@ -33,6 +33,7 @@ uint64_t nw_game_edges(void);
 double nw_game_edge_time(void);
 /* Edges at the clock's rate plus what the running EE thread spent since the last one. */
 uint64_t nw_game_us(void);
+uint64_t nw_game_edge_us(void);
 /* Stepped, it emits the edges it passes so IOP-only loops go on; in real time it stops short of the next edge. */
 void nw_game_spend_us(uint64_t us);
 /* What the EE timers count: host time in real time, nw_game_us when stepped. */

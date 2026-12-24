@@ -12,6 +12,7 @@
 #include "audio/libsd.h"
 #include "audio/spu2.h"
 #include "audio/vag.h"
+#include "hle/fpmode.h"
 
 #define NW_IRX_DT 256     /* AdpcmSetParam's dt[] */
 #define NW_IRX_REPORTED 4 /* streams in the reply */
@@ -61,6 +62,25 @@ static struct {
     uint64_t dma_done;
     uint32_t loop_seek[NW_IRX_CHANNELS];
 } iop;
+
+/* Without a thread there is no lock, and the module runs only inside the game thread's calls. */
+static struct {
+    SDL_Mutex *lock;
+    SDL_Thread *thread;
+    SDL_AtomicInt stop;
+    uint64_t (*wait_edge)(uint64_t seen, int32_t timeout_ms);
+    uint64_t (*now_us)(void);
+} nw_iop_thread;
+
+void nw_nusound_lock(void)
+{
+    SDL_LockMutex(nw_iop_thread.lock);
+}
+
+void nw_nusound_unlock(void)
+{
+    SDL_UnlockMutex(nw_iop_thread.lock);
+}
 
 static void nw_irx_string(char *dst, size_t size, const uint16_t *p, int length)
 {
@@ -626,7 +646,9 @@ static uint64_t nw_cd_time(const NwDat *dat, int64_t sector, unsigned n, uint64_
 
 void nw_nusound_cd_moved(void)
 {
+    nw_nusound_lock();
     iop.cd_dat = NULL;
+    nw_nusound_unlock();
 }
 
 void nw_nusound_set_hardware_speed(bool on)
@@ -641,14 +663,18 @@ bool nw_nusound_hardware_speed(void)
 
 void nw_nusound_skip(float seconds, float quiet, float rise)
 {
+    nw_nusound_lock();
     nw_irx_skip = seconds;
     nw_irx_quiet = quiet;
     nw_irx_rise = rise;
+    nw_nusound_unlock();
 }
 
 void nw_nusound_set_seamless_music(bool on)
 {
+    nw_nusound_lock();
     nw_irx_seamless = on;
+    nw_nusound_unlock();
 }
 
 static int nw_irx_cd_read(int lsn, int sectors, uint8_t *dst)
@@ -1262,12 +1288,12 @@ static void nw_iop_interrupts(uint64_t cycle)
 }
 
 /* Off the hardware speed a resident sample's upload runs to its end with the SPU held. */
-static void nw_iop_catch_up(void)
+static void nw_iop_catch_up(uint64_t (*now_us)(void))
 {
-    if (!iop.timer || !iop.now_us) {
+    if (!iop.timer || !now_us) {
         return;
     }
-    uint64_t now = iop.now_us();
+    uint64_t now = now_us();
     if (now < iop.timer_us) {
         return;
     }
@@ -1444,11 +1470,49 @@ static void AdpcmSetParam(const uint16_t *jdata, size_t words)
 
 void nw_nusound_rpc(unsigned fno, const void *send, size_t ssize, void *recv, size_t rsize)
 {
-    nw_iop_catch_up();
+    nw_nusound_lock();
+    nw_iop_catch_up(iop.now_us);
     if (fno == 0 && send) {
         AdpcmSetParam(send, ssize / sizeof(uint16_t));
     }
     if (recv) {
         memcpy(recv, irx.ret, rsize < sizeof(irx.ret) ? rsize : sizeof(irx.ret));
+    }
+    nw_nusound_unlock();
+}
+
+static int SDLCALL nw_iop_run(void *arg)
+{
+    (void)arg;
+    nw_fp_set(nw_fp_game(nw_fp_get())); /* the game thread's, which runs the rest of the module */
+    uint64_t seen = 0;
+    while (!SDL_GetAtomicInt(&nw_iop_thread.stop)) {
+        seen = nw_iop_thread.wait_edge(seen, 100);
+        SDL_LockMutex(nw_iop_thread.lock);
+        nw_iop_catch_up(nw_iop_thread.now_us);
+        SDL_UnlockMutex(nw_iop_thread.lock);
+    }
+    return 0;
+}
+
+bool nw_nusound_thread_start(uint64_t (*wait_edge)(uint64_t seen, int32_t timeout_ms), uint64_t (*now_us)(void))
+{
+    nw_iop_thread.wait_edge = wait_edge;
+    nw_iop_thread.now_us = now_us;
+    SDL_SetAtomicInt(&nw_iop_thread.stop, 0);
+    if (!nw_iop_thread.lock && !(nw_iop_thread.lock = SDL_CreateMutex())) {
+        return false;
+    }
+    nw_iop_thread.thread = SDL_CreateThread(nw_iop_run, "nw_iop", NULL);
+    return nw_iop_thread.thread != NULL;
+}
+
+/* The lock stays: a game thread that did not park may still call. */
+void nw_nusound_thread_stop(void)
+{
+    if (nw_iop_thread.thread) {
+        SDL_SetAtomicInt(&nw_iop_thread.stop, 1);
+        SDL_WaitThread(nw_iop_thread.thread, NULL);
+        nw_iop_thread.thread = NULL;
     }
 }

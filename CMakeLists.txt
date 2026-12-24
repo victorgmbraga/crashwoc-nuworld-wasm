@@ -151,6 +151,7 @@ add_executable(crashwoc-nuworld
   src/gfx/gl.c
   $<IF:$<BOOL:${NUWORLD_GL21}>,src/gfx/vu21.c,src/gfx/vu.c>
   $<$<BOOL:${NUWORLD_GL21}>:src/gfx/batch21.c>
+  $<$<BOOL:${NUWORLD_GL21}>:src/gfx/share21.c>
   $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>
   src/frontend/debug.cpp
   src/frontend/help.c

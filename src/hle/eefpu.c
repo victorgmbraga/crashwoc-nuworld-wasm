@@ -5,6 +5,9 @@
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
+#if defined(__aarch64__) && defined(NW_GL21)
+#include <arm_neon.h>
+#endif
 
 #include "hle/fpmode.h"
 
@@ -47,6 +50,39 @@ static void nw_fpu_guard(float *d, float *t)
     memcpy(d, &a, sizeof(a));
     memcpy(t, &b, sizeof(b));
 }
+
+#if defined(__aarch64__) && defined(NW_GL21)
+/* nw_fpu_add of four numbers. */
+static inline float32x4_t nw_fpu_add4(float32x4_t x, float32x4_t y)
+{
+    const int32x4_t zero = vdupq_n_s32(0), one = vdupq_n_s32(1), most = vdupq_n_s32(31), far = vdupq_n_s32(25);
+    const uint32x4_t all = vdupq_n_u32(~0u);
+    uint32x4_t a = vreinterpretq_u32_f32(x), b = vreinterpretq_u32_f32(y);
+    int32x4_t diff = vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(vshlq_n_u32(a, 1), 24)),
+                               vreinterpretq_s32_u32(vshrq_n_u32(vshlq_n_u32(b, 1), 24)));
+    int32x4_t back = vnegq_s32(diff);
+    int32x4_t cut_b = vbslq_s32(vcgeq_s32(diff, far), most, vmaxq_s32(vsubq_s32(diff, one), zero));
+    int32x4_t cut_a = vbslq_s32(vcgeq_s32(back, far), most, vmaxq_s32(vsubq_s32(back, one), zero));
+    return vaddq_f32(vreinterpretq_f32_u32(vandq_u32(a, vshlq_u32(all, cut_a))),
+                     vreinterpretq_f32_u32(vandq_u32(b, vshlq_u32(all, cut_b))));
+}
+
+/* src/port/cloudfx.c's points: p / 16 - w folded into +-rng, plus pos. */
+void nw_fpu_clouds(float (*out)[4], const int16_t *p, int n, const float w[4], float rng, const float pos[4])
+{
+    const float32x4_t back = vnegq_f32(vld1q_f32(w)), at = vld1q_f32(pos), r = vdupq_n_f32(rng), l = vnegq_f32(r);
+    const float32x4_t scale = vdupq_n_f32(1000000.0f), one = vdupq_n_f32(1.0f), wrap = vdupq_n_f32(rng + rng);
+    for (int i = 0; i < n; i++, p += 3) {
+        const int32_t in[4] = { p[0], p[1], p[2], 0 };
+        float32x4_t d = nw_fpu_add4(vmulq_n_f32(vcvtq_f32_s32(vld1q_s32(in)), 0.0625f), back);
+        uint32x4_t above = vcgeq_f32(vmulq_f32(nw_fpu_add4(d, l), scale), one);
+        uint32x4_t below = vcleq_f32(vmulq_f32(nw_fpu_add4(d, r), scale), vnegq_f32(one));
+        d = nw_fpu_add4(d, vreinterpretq_f32_u32(vandq_u32(above, vreinterpretq_u32_f32(vnegq_f32(wrap)))));
+        d = nw_fpu_add4(d, vreinterpretq_f32_u32(vandq_u32(below, vreinterpretq_u32_f32(wrap))));
+        vst1q_f32(out[i], nw_fpu_add4(d, at));
+    }
+}
+#endif
 
 float nw_fpu_add(float a, float b)
 {

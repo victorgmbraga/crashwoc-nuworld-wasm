@@ -18,6 +18,10 @@ static f32 nw_cloud_fold(f32 d, f32 rng)
     return d + above + below;
 }
 
+#if defined(__aarch64__) && defined(NW_GL21)
+void nw_fpu_clouds(float (*out)[4], const int16_t *p, int n, const float w[4], float rng, const float pos[4]);
+#endif
+
 /* Points in 1/16 units; sprites +-size by +-size / 2 GS units, alpha 126; the GPU clips what retail culls. */
 void cloudRender(struct nuvec_s *pos, struct nuvec_s *off, f32 size, f32 rng, s32 density, s32 maxc,
                  struct cloud_s *cl, struct numtl_s *mtl, struct nuvec_s *col)
@@ -43,8 +47,27 @@ void cloudRender(struct nuvec_s *pos, struct nuvec_s *off, f32 size, f32 rng, s3
         memcpy(q[k].col, rgba, 4);
     }
     int n = maxc > 0 ? maxc : 0;
+#ifdef NW_GL21 /* a vertex each, the first corner's: the renderer makes the others of those in view */
+    NwCmd *c = nw_rndr_verts(rs, NW_VERTS_SPRITE, (uint32_t)n, &v);
+#else
     NwCmd *c = nw_rndr_verts(rs, NW_VERTS_SPRITE, (uint32_t)n * 6, &v);
+#endif
     memcpy(c->local, identity, sizeof(identity));
+#if defined(__aarch64__) && defined(NW_GL21)
+    const float w[4] = { wx, wy, wz, 0.0f }, at[4] = { pos->x, pos->y, pos->z, 0.0f };
+    float p[64][4];
+    for (int i = 0; i < n; i += 64) {
+        int some = n - i < 64 ? n - i : 64;
+        nw_fpu_clouds(p, &cl[i].x, some, w, rng, at);
+        for (int k = 0; k < some; k++, v++) {
+            p[k][3] = 0.0f;
+            memcpy(v->pos, p[k], sizeof(p[k]));
+            memcpy(v->tex, q[0].tex, sizeof(q[0].tex));
+            memcpy(v->col, rgba, sizeof(rgba));
+        }
+    }
+    return;
+#endif
     for (int i = 0; i < n; i++) {
         f32 px = nw_cloud_fold(cl[i].x / 16.0f - wx, rng) + pos->x;
         f32 py = nw_cloud_fold(cl[i].y / 16.0f - wy, rng) + pos->y;
@@ -54,6 +77,10 @@ void cloudRender(struct nuvec_s *pos, struct nuvec_s *off, f32 size, f32 rng, s3
             q[k].pos[1] = py;
             q[k].pos[2] = pz;
         }
+#ifdef NW_GL21
+        *v++ = q[0];
+#else
         v = nw_rndr_quad(v, q);
+#endif
     }
 }

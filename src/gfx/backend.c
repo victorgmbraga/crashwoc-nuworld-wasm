@@ -1,6 +1,7 @@
 #include "gfx/backend.h"
 #ifdef NW_GL21
 #include "gfx/batch21.h"
+#include "gfx/share21.h"
 #endif
 
 #include <math.h>
@@ -24,6 +25,11 @@
 #define NW_BE_SURFS 16
 #define NW_BE_SILHOUETTES 64
 #define NW_BE_SILHOUETTE_SIZES 4
+
+/* A target's pixels from (x0, y0) to before (x1, y1), rows as GL's; none when x0 >= x1. */
+typedef struct NwBeArea {
+    int x0, y0, x1, y1;
+} NwBeArea;
 
 /* A GS surface as a power-of-two texture at scale n, GS row y at rows from n * (th - 1 - y). */
 typedef struct NwBeSurf {
@@ -82,13 +88,39 @@ static struct {
     NwGpuJob *live;     /* the uploads whose objects are not freed yet, for a new context */
     uint32_t nlive, livecap;
 #ifdef NW_GL21
+    float (*posebox)[2][3];
     uint32_t *pose;     /* GL 2.1: per command, its skin's first vertex in pose_vbo; UINT32_MAX none */
     uint32_t posecap, posevcap;
     NwVu21SkinVertex *posed;
     GLuint pose_vbo;
+    struct NwBeGlass *glass; /* the commands that draw from a surface, in their order */
+    uint32_t nglass, glasscap;
+    const struct NwBeGlass *through; /* that of the command being drawn */
 #endif
     int front_reads; /* frames the front buffer is still copied for; -1: always */
 } nw_be;
+
+#ifdef NW_GL21
+/* Snow and rain: NW_VERTS_SPRITE's points, thousands a frame and most of them out of view. */
+typedef struct NwBeFlakeVertex {
+    float pos[3];
+    uint8_t tex[4]; /* the corner, 1, 1: the size goes in u_sprite */
+    uint8_t col[4];
+} NwBeFlakeVertex;
+
+typedef struct NwBeFlakes {
+    uint32_t cmd, at, n; /* points: in the buffer from at on, n of them once it is filled */
+    float lv[16], half[2];
+    bool cull;
+} NwBeFlakes;
+
+static struct {
+    NwBeFlakes *of;
+    uint32_t n, cap;
+    NwBeFlakeVertex *to;
+    GLuint vao, vbo, ibo;
+} nw_be_flakes;
+#endif
 
 /* Where GS column x, and GS row y from the bottom, start. */
 static int nw_be_col(const NwBeSurf *s, int x)
@@ -165,7 +197,7 @@ static const char nw_be_present_fs[] =
     "varying vec2 v_uv;\n"
     "void main()\n"
     "{\n"
-    "    gl_FragColor = vec4(texture2D(u_surf, v_uv).rgb, 1.0);\n"
+    "    gl_FragColor = texture2D(u_surf, v_uv);\n" /* one instruction; the window's alpha stays as it was cleared */
     "}\n";
 #else
 static const char nw_be_present_vs[] =
@@ -372,6 +404,13 @@ void nw_backend_shutdown(void)
     glDeleteVertexArrays(1, &nw_be.present_vao);
     glDeleteFramebuffers(NW_BE_SILHOUETTES * NW_BE_SILHOUETTE_SIZES, nw_be.sil_fbo[0]);
     glDeleteTextures(NW_BE_SILHOUETTES * NW_BE_SILHOUETTE_SIZES, nw_be.sil_tex[0]);
+#ifdef NW_GL21
+    glDeleteVertexArrays(1, &nw_be_flakes.vao);
+    glDeleteBuffers(1, &nw_be_flakes.vbo);
+    glDeleteBuffers(1, &nw_be_flakes.ibo);
+    SDL_free(nw_be_flakes.of);
+    memset(&nw_be_flakes, 0, sizeof(nw_be_flakes));
+#endif
     nw_vu_shutdown();
     SDL_free(nw_be.jobs);
     SDL_free(nw_be.live);
@@ -493,6 +532,7 @@ static void nw_be_upload(const NwGpuJob *job)
     switch (job->op) {
     case NW_GPU_UPLOAD_MESH:
         m->serial = ++nw_be_serial;
+        m->arena = 0;
         glGenVertexArrays(1, &m->vao);
         glBindVertexArray(m->vao);
         glGenBuffers(1, &m->vbo);
@@ -514,6 +554,7 @@ static void nw_be_upload(const NwGpuJob *job)
         break;
     case NW_GPU_UPLOAD_SKIN:
         nw_be_skin_upload(job->obj);
+        ((NwGpuSkin *)job->obj)->arena = 0;
         break;
     default:
         break;
@@ -723,6 +764,90 @@ static void nw_be_target(const NwCmd *c)
     }
 }
 
+#ifdef NW_GL21
+/* A command that draws from a surface, and by its vertices which pixels it covers and which it can sample: the rest need
+ * not be copied for it, and Mali's drivers load and store only the tiles that a pass touches. */
+typedef struct NwBeGlass {
+    uint32_t cmd;
+    int32_t addr;
+    bool known; /* else any pixel */
+    NwBeArea draw, read;
+} NwBeGlass;
+
+static bool nw_be_area_none(const NwBeArea *a)
+{
+    return a->x0 >= a->x1 || a->y0 >= a->y1;
+}
+
+static bool nw_be_area_meet(const NwBeArea *a, const NwBeArea *b)
+{
+    return a->x0 < b->x1 && b->x0 < a->x1 && a->y0 < b->y1 && b->y0 < a->y1;
+}
+
+static NwBeArea nw_be_area_both(const NwBeArea *a, const NwBeArea *b)
+{
+    if (nw_be_area_none(a) || nw_be_area_none(b)) {
+        return nw_be_area_none(a) ? *b : *a;
+    }
+    return (NwBeArea){ SDL_min(a->x0, b->x0), SDL_min(a->y0, b->y0), SDL_max(a->x1, b->x1), SDL_max(a->y1, b->y1) };
+}
+
+static const NwBeGlass *nw_be_glass_of(uint32_t cmd)
+{
+    for (uint32_t i = 0; i < nw_be.nglass && nw_be.glass[i].cmd <= cmd; i++) {
+        if (nw_be.glass[i].cmd == cmd) {
+            return &nw_be.glass[i];
+        }
+    }
+    return NULL;
+}
+
+/* The target's pixels that nw_be.through samples, in nw_be.copy. Those behind draws that follow each other share one copy
+ * where none samples what another of them covers, which is as if each had its own. */
+static bool nw_be_glass_copy(NwBeSurf *s)
+{
+    static struct {
+        uint64_t run;
+        uint32_t next;      /* the command that has only such draws between it and the copy */
+        NwBeArea has, over; /* what was copied; what was drawn since */
+    } at;
+    const NwBeGlass *g = nw_be.through, *end = nw_be.glass + nw_be.nglass;
+    if (!g || !g->known || s->ms) {
+        at.run = 0;
+        return false;
+    }
+    const NwBeGlass *q = g;
+    while (q > nw_be.glass && q[-1].cmd + 1 == q->cmd && q[-1].cmd >= at.next && q[-1].known && nw_be_area_none(&q[-1].draw)) {
+        q--; /* none of it is on the screen */
+    }
+    bool kept = at.run == nw_be.runs && at.next == q->cmd && !nw_be_area_meet(&g->read, &at.over) &&
+                g->read.x0 >= at.has.x0 && g->read.y0 >= at.has.y0 && g->read.x1 <= at.has.x1 && g->read.y1 <= at.has.y1;
+    if (!kept) {
+        NwBeArea has = g->read, over = g->draw;
+        for (const NwBeGlass *k = g + 1; k < end && k->cmd == k[-1].cmd + 1 && k->addr == g->addr && k->known; k++) {
+            if (nw_be_area_meet(&k->read, &over)) {
+                break;
+            }
+            has = nw_be_area_both(&has, &k->read);
+            over = nw_be_area_both(&over, &k->draw);
+        }
+        glDisable(GL_SCISSOR_TEST); /* it would cut the copy */
+        nw_be_surf_make(&nw_be.copy, 0, s->tw, s->th);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, s->fbo);
+        glBlitFramebuffer(has.x0, has.y0, has.x1, has.y1, has.x0, has.y0, has.x1, has.y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
+        glEnable(GL_SCISSOR_TEST);
+        nw_be.copy_of = NULL; /* not all of it */
+        at.run = nw_be.runs;
+        at.has = has;
+        at.over = (NwBeArea){ 0 };
+    }
+    at.next = g->cmd + 1;
+    at.over = nw_be_area_both(&at.over, &g->draw);
+    return true;
+}
+#endif
+
 /* The target itself is read from a copy, as a texture cannot be both. */
 static const NwVuTexture *nw_be_surf_tex(const NwSurf *surf, bool tcc)
 {
@@ -737,6 +862,12 @@ static const NwVuTexture *nw_be_surf_tex(const NwSurf *surf, bool tcc)
     if (!s) {
         return NULL;
     }
+#ifdef NW_GL21
+    if (s == nw_be.target && nw_be_glass_copy(s)) {
+        tex = (NwVuTexture){ .index = nw_be.copy.tex, .tcc = tcc, .surface = true };
+        return &tex;
+    }
+#endif
     if (s == nw_be.target) {
         nw_be_surf_make(&nw_be.copy, 0, s->tw, s->th);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, nw_be_fbo(s));
@@ -1272,6 +1403,38 @@ static uint32_t nw_be_unread(const NwPacket *p, uint32_t i)
     return end;
 }
 
+/* For what the target of i, a copy of the frame, is read before it is filled again; false: more than that may be needed.
+ * Whatever fills it covers it whole. */
+static bool nw_be_fill(const NwPacket *p, uint32_t i, NwBeArea *area)
+{
+    int32_t addr = p->cmds[i].target.surf.addr;
+    if (addr == NW_SURF_BACK || addr == NW_SURF_FRONT || addr == 0) {
+        return false;
+    }
+    uint32_t end = i + 1;
+    while (end < p->ncmds && p->cmds[end].op == NW_CMD_RECT && p->cmds[end].mtl != NW_MTL_NONE &&
+           p->mtls[p->cmds[end].mtl].gs.zmsk) {
+        end++;
+    }
+    if (end == i + 1 || end == p->ncmds || p->cmds[end].op != NW_CMD_TARGET) {
+        return false;
+    }
+    *area = (NwBeArea){ 0 };
+    for (uint32_t n = 0, k = end; n < p->ncmds; n++, k = k + 1 < p->ncmds ? k + 1 : 0) {
+        if (p->cmds[k].op == NW_CMD_TARGET && p->cmds[k].target.surf.addr == addr) {
+            return true;
+        }
+        if (nw_be_reads(p, k, addr)) {
+            const NwBeGlass *g = nw_be_glass_of(k);
+            if (k < i || !g || !g->known) { /* the next frame's */
+                return false;
+            }
+            *area = nw_be_area_both(area, &g->read);
+        }
+    }
+    return true;
+}
+
 static void nw_be_fog_at(uint32_t i)
 {
     bool back = nw_be.target && nw_be.target->addr == NW_SURF_BACK;
@@ -1281,11 +1444,150 @@ static void nw_be_fog_at(uint32_t i)
 }
 #endif
 
+#ifdef NW_GL21
+#define NW_BE_FLAKES_DRAW 16384u /* points a draw, whose indices have 16 bits */
+
+/* Leaves out those whose four corners are all past one side; the margin is wider than the GPU's rounding. */
+static void nw_be_flakes_fill(const void *ctx, uint32_t i)
+{
+    const NwPacket *p = ctx;
+    NwBeFlakes *f = &nw_be_flakes.of[i];
+    const NwCmd *c = &p->cmds[f->cmd];
+    const NwVuSpriteVertex *v = &p->verts[c->first];
+    const float *l = f->lv;
+    NwBeFlakeVertex *to = nw_be_flakes.to + (size_t)f->at * 4;
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < c->count; k++, v++) {
+        const float *q = v->pos;
+        if (f->cull) {
+            float x = l[0] * q[0] + l[4] * q[1] + l[8] * q[2] + l[12];
+            float y = l[1] * q[0] + l[5] * q[1] + l[9] * q[2] + l[13];
+            float w = l[3] * q[0] + l[7] * q[1] + l[11] * q[2] + l[15];
+            float e = fabsf(w) * 1.01f;
+            if (fabsf(x) > e + f->half[0] || fabsf(y) > e + f->half[1]) {
+                continue;
+            }
+        }
+        for (uint8_t s = 0; s < 4; s++) {
+            NwBeFlakeVertex o = { { q[0], q[1], q[2] }, { s & 1, s >> 1, 1, 1 }, { v->col[0], v->col[1], v->col[2], v->col[3] } };
+            *to++ = o;
+        }
+        n++;
+    }
+    f->n = n;
+}
+
+/* Before the first draw, the back buffer bound; the commands of another size keep all theirs. */
+static void nw_be_flakes_find(const NwPacket *p)
+{
+    uint32_t at = 0;
+    bool same = true;
+    nw_be_flakes.n = 0;
+    nw_be_flakes.to = NULL;
+    for (uint32_t i = 0; i < p->ncmds; i++) {
+        const NwCmd *c = &p->cmds[i];
+        if (c->op == NW_CMD_TARGET) {
+            same = c->target.width == nw_be.width && c->target.height == nw_be.height;
+        }
+        if (c->op != NW_CMD_VERTS || c->mode != NW_VERTS_SPRITE || !c->count) {
+            continue;
+        }
+        if (nw_be_flakes.n == nw_be_flakes.cap) {
+            uint32_t cap = nw_be_flakes.cap ? nw_be_flakes.cap * 2 : 32;
+            NwBeFlakes *of = SDL_realloc(nw_be_flakes.of, cap * sizeof(*of));
+            if (!of) {
+                break;
+            }
+            nw_be_flakes.of = of;
+            nw_be_flakes.cap = cap;
+        }
+        NwBeFlakes *f = &nw_be_flakes.of[nw_be_flakes.n++];
+        const float *size = &p->verts[c->first].tex[2];
+        NwVuObject o;
+        nw_be_object(p, c, NW_VU_FACEON, &o);
+        *f = (NwBeFlakes){ .cmd = i, .at = at, .cull = same };
+        memcpy(f->lv, o.lv, sizeof(f->lv));
+        f->half[0] = fabsf(size[0]) / (8.0f * (float)nw_be.width) * 1.01f;
+        f->half[1] = fabsf(size[1]) / (8.0f * (float)nw_be.height) * 1.01f;
+        at += c->count;
+    }
+    if (!at) {
+        return;
+    }
+    if (!nw_be_flakes.vao) {
+        uint16_t *idx = SDL_malloc(NW_BE_FLAKES_DRAW * 6 * sizeof(*idx));
+        if (!idx) {
+            nw_be_flakes.n = 0;
+            return;
+        }
+        for (uint32_t k = 0; k < NW_BE_FLAKES_DRAW; k++) {
+            static const uint8_t strip[6] = { 0, 1, 2, 1, 2, 3 };
+            for (int s = 0; s < 6; s++) {
+                idx[k * 6 + (uint32_t)s] = (uint16_t)(k * 4 + strip[s]);
+            }
+        }
+        glGenVertexArrays(1, &nw_be_flakes.vao);
+        glGenBuffers(1, &nw_be_flakes.vbo);
+        glGenBuffers(1, &nw_be_flakes.ibo);
+        glBindVertexArray(nw_be_flakes.vao);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, nw_be_flakes.ibo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(NW_BE_FLAKES_DRAW * 6 * sizeof(*idx)), idx, GL_STATIC_DRAW);
+        SDL_free(idx);
+        glBindBuffer(GL_ARRAY_BUFFER, nw_be_flakes.vbo);
+        GLsizei stride = sizeof(NwBeFlakeVertex);
+        glEnableVertexAttribArray(0);
+        glEnableVertexAttribArray(1);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(NwBeFlakeVertex, pos));
+        glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, (void *)offsetof(NwBeFlakeVertex, tex));
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, (void *)offsetof(NwBeFlakeVertex, col));
+        glBindVertexArray(0); /* the batches' index buffers are bound next */
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, nw_be_flakes.vbo);
+    GLsizeiptr size = (GLsizeiptr)at * 4 * (GLsizeiptr)sizeof(NwBeFlakeVertex);
+    glBufferData(GL_ARRAY_BUFFER, size, NULL, GL_STREAM_DRAW);
+    nw_be_flakes.to = glMapBufferRange(GL_ARRAY_BUFFER, 0, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (!nw_be_flakes.to) {
+        nw_be_flakes.n = 0;
+        return;
+    }
+    for (uint32_t k = 0; k < nw_be_flakes.n; k++) {
+        nw_share_add(nw_be_flakes_fill, p, k);
+    }
+}
+
+static const NwBeFlakes *nw_be_flakes_of(uint32_t cmd)
+{
+    for (uint32_t k = 0; k < nw_be_flakes.n; k++) {
+        if (nw_be_flakes.of[k].cmd == cmd) {
+            return &nw_be_flakes.of[k];
+        }
+    }
+    return NULL;
+}
+
+static void nw_be_flakes_draw(const NwBeFlakes *f)
+{
+    for (uint32_t k = 0; k < f->n; k += NW_BE_FLAKES_DRAW) {
+        uint32_t n = f->n - k < NW_BE_FLAKES_DRAW ? f->n - k : NW_BE_FLAKES_DRAW;
+        glDrawRangeElementsBaseVertex(GL_TRIANGLES, 0, n * 4 - 1, (GLsizei)n * 6, GL_UNSIGNED_SHORT, NULL,
+                                      (GLint)((f->at + k) * 4));
+    }
+}
+#endif
+
 static void nw_be_tris(const NwPacket *p, const NwCmd *c)
 {
 #ifdef NW_GL21
     if (c->zclut || c->stencil || c->silhouette) { /* the fog is the draws' own; no spot lights yet */
         return;
+    }
+    const NwBeFlakes *flakes = NULL;
+    if (c->mode == NW_VERTS_SPRITE) {
+        flakes = nw_be_flakes_of((uint32_t)(c - p->cmds));
+        if (!flakes || !flakes->n) {
+            return;
+        }
     }
 #endif
     NwVuObject o;
@@ -1300,6 +1602,10 @@ static void nw_be_tris(const NwPacket *p, const NwCmd *c)
         nw_be_object(p, c, program, &o);
         o.sprite[0] = 1.0f / (8.0f * (float)nw_be.width);
         o.sprite[1] = -1.0f / (8.0f * (float)nw_be.height);
+#ifdef NW_GL21
+        o.sprite[0] *= p->verts[c->first].tex[2];
+        o.sprite[1] *= p->verts[c->first].tex[3];
+#endif
     } else {
         const NwVuProg *mpg = c->mpg;
         program = nw_vu_program(mpg ? mpg->name : NULL);
@@ -1344,7 +1650,11 @@ static void nw_be_tris(const NwPacket *p, const NwCmd *c)
     }
 #endif
     NwMtlPass pass[2];
+#ifdef NW_GL21
+    glBindVertexArray(flakes ? nw_be_flakes.vao : nw_be.verts_vao);
+#else
     glBindVertexArray(nw_be.verts_vao);
+#endif
     uint32_t n = nw_vu_use(program, &o, &m, pass);
     if (c->stencil == NW_STENCIL_SHADOWED) {
         glEnable(GL_STENCIL_TEST);
@@ -1363,6 +1673,12 @@ static void nw_be_tris(const NwPacket *p, const NwCmd *c)
     }
     for (uint32_t k = 0; k < n; k++) {
         nw_vu_pass(program, &m, &pass[k]);
+#ifdef NW_GL21
+        if (flakes) {
+            nw_be_flakes_draw(flakes);
+            continue;
+        }
+#endif
         glDrawArrays(GL_TRIANGLES, (GLint)c->first, (GLsizei)c->count);
     }
     glDisable(GL_STENCIL_TEST);
@@ -1662,6 +1978,25 @@ static void nw_be_draw(const NwPacket *p, const NwCmd *c)
     NwVuObject o;
     nw_be_object(p, c, program, &o);
     NwVuMaterial m = nw_be_material(p, c, mesh->mesh.uvrow);
+#ifdef NW_GL21
+    if (c->op == NW_CMD_DRAW) {
+        NwMtlPass pass[2];
+        if (nw_batch_mesh_put((NwGpuMesh *)mesh) && program != NW_VU_WATER && program != NW_VU_WATERUV) {
+            m.box = mesh->box;
+            m.alpha_min = mesh->alpha_min;
+        }
+        uint32_t n = nw_vu_use(program, &o, &m, pass), k = 0;
+        for (; k < n; k++) {
+            nw_vu_pass(program, &m, &pass[k]);
+            if (!nw_batch_mesh_draw((NwGpuMesh *)mesh)) {
+                break;
+            }
+        }
+        if (k == n) {
+            return;
+        }
+    }
+#endif
     glBindVertexArray(mesh->vao);
     if (c->op == NW_CMD_DRAW_OT) {
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, nw_be.ot_ibo);
@@ -1699,11 +2034,25 @@ static void nw_be_skin(const NwPacket *p, const NwCmd *c)
     nw_be_object(p, c, program, &o);
     NwVuMaterial m = nw_be_material(p, c, false);
     NwMtlPass pass[2];
-    glBindVertexArray(s->vao);
 #ifdef NW_GL21
     if (!nw_vu21_draws(program) || nw_be.pose[c - p->cmds] == UINT32_MAX) {
         return;
     }
+    m.box = nw_be.posebox[c - p->cmds];
+    uint32_t np = nw_vu_use(program, &o, &m, pass), at = 0;
+    nw_batch_skin_bind(nw_be.pose_vbo);
+    for (; at < np; at++) {
+        nw_vu_pass(program, &m, &pass[at]);
+        if (!nw_batch_skin_draw((NwGpuSkin *)s, nw_be.pose[c - p->cmds])) {
+            break;
+        }
+    }
+    if (at == np) {
+        return;
+    }
+#endif
+    glBindVertexArray(s->vao);
+#ifdef NW_GL21
     glBindBuffer(GL_ARRAY_BUFFER, nw_be.pose_vbo);
     nw_vu21_skin_attribs((size_t)nw_be.pose[c - p->cmds] * sizeof(NwVu21SkinVertex));
 #endif
@@ -1789,19 +2138,47 @@ static void nw_be_batch(const NwPacket *p, const NwCmd *c, const NwBatch *b)
         m.state.ate = false;
         m.state.zmsk = true;
     }
-    const void *first = nw_batch_bind(b);
+    m.box = b->box;
+    m.alpha_min = b->alpha_min;
     NwMtlPass pass[2];
     uint32_t n = nw_vu_use(NW_VU_TRICU, &o, &m, pass);
     for (uint32_t k = 0; k < n; k++) {
         nw_vu_pass(NW_VU_TRICU, &m, &pass[k]);
-        glDrawRangeElements(GL_TRIANGLES, 0, b->nverts - 1, (GLsizei)b->nidx, GL_UNSIGNED_SHORT, first);
+        nw_batch_draw(b);
     }
 }
 
 static uint64_t nw_be_pose_ns;
 static uint32_t nw_be_pose_verts;
 
-/* Every skin of the packet, posed into one buffer before the first draw. */
+/* Into the processor's memory, which the draws that go by the vertices' places read again, and the GPU's. */
+static NwVu21SkinVertex *nw_be_posed_to;
+
+static void nw_be_pose(const void *packet, uint32_t i)
+{
+    const NwPacket *p = packet;
+    const NwCmd *c = &p->cmds[i];
+    NwVu21SkinVertex *out = nw_be.posed + nw_be.pose[i];
+    nw_vu21_pose(out, &c->skin->skin, (const float (*)[16])(p->joints + c->first), p->weights + c->weights,
+                 c->skin->skin.ndeltas ? c->nweights : 0);
+    float(*box)[3] = nw_be.posebox[i];
+    for (int k = 0; k < 3; k++) {
+        box[0][k] = 1e30f;
+        box[1][k] = -1e30f;
+    }
+    for (uint32_t v = 0; v < c->skin->skin.nverts; v++) {
+        for (int k = 0; k < 3; k++) {
+            float x = out[v].pos[k];
+            box[0][k] = x < box[0][k] ? x : box[0][k];
+            box[1][k] = x > box[1][k] ? x : box[1][k];
+        }
+    }
+    if (nw_be_posed_to) {
+        memcpy(nw_be_posed_to + nw_be.pose[i], out, c->skin->skin.nverts * sizeof(*out));
+    }
+}
+
+/* Every skin of the packet, to be posed into one buffer before the first draw. */
 static void nw_be_poses(const NwPacket *p)
 {
     uint64_t t0 = SDL_GetTicksNS();
@@ -1812,6 +2189,11 @@ static void nw_be_poses(const NwPacket *p)
             return;
         }
         nw_be.pose = pose;
+        float(*box)[2][3] = SDL_realloc(nw_be.posebox, p->cmdcap * sizeof(*box));
+        if (!box) {
+            return;
+        }
+        nw_be.posebox = box;
         nw_be.posecap = p->cmdcap;
     }
     for (uint32_t i = 0; i < p->ncmds; i++) {
@@ -1836,20 +2218,198 @@ static void nw_be_poses(const NwPacket *p)
         nw_be.posed = posed;
         nw_be.posevcap = n * 5 / 4;
     }
-    for (uint32_t i = 0; i < p->ncmds; i++) {
-        const NwCmd *c = &p->cmds[i];
-        if (nw_be.pose[i] != UINT32_MAX) {
-            nw_vu21_pose(nw_be.posed + nw_be.pose[i], &c->skin->skin, (const float (*)[16])(p->joints + c->first),
-                         p->weights + c->weights, c->skin->skin.ndeltas ? c->nweights : 0);
-        }
-    }
     if (!nw_be.pose_vbo) {
         glGenBuffers(1, &nw_be.pose_vbo);
     }
+    GLsizeiptr size = (GLsizeiptr)n * (GLsizeiptr)sizeof(*nw_be.posed);
     glBindBuffer(GL_ARRAY_BUFFER, nw_be.pose_vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)n * (GLsizeiptr)sizeof(*nw_be.posed), nw_be.posed, GL_STREAM_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, size, NULL, GL_STREAM_DRAW);
+    nw_be_posed_to = glMapBufferRange(GL_ARRAY_BUFFER, 0, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    for (uint32_t i = 0; i < p->ncmds; i++) {
+        if (nw_be.pose[i] != UINT32_MAX) {
+            nw_share_add(nw_be_pose, p, i);
+        }
+    }
     nw_be_pose_ns += SDL_GetTicksNS() - t0;
     nw_be_pose_verts += n;
+}
+#endif
+
+#ifdef NW_GL21
+/* One vertex as vu21.c's programs have it, without its waves. */
+typedef struct NwBeSpan {
+    float lo[4], hi[4]; /* x and y on the screen, -1 .. 1; s and t */
+    bool behind;
+} NwBeSpan;
+
+static void nw_be_span(NwBeSpan *a, const NwVuObject *o, const float pos[3], float nx, float ny, float nz)
+{
+    const float *l = o->lv;
+    float w = l[3] * pos[0] + l[7] * pos[1] + l[11] * pos[2] + l[15];
+    if (w < 1e-3f) {
+        a->behind = true;
+        w = 1.0f;
+    }
+    float v[4] = { (l[0] * pos[0] + l[4] * pos[1] + l[8] * pos[2] + l[12]) / w,
+                   (l[1] * pos[0] + l[5] * pos[1] + l[9] * pos[2] + l[13]) / w,
+                   o->uv[0][0] * nx + o->uv[0][1] * ny + o->uv[0][2] * nz + o->uv[3][0],
+                   o->uv[1][0] * nx + o->uv[1][1] * ny + o->uv[1][2] * nz + o->uv[3][1] };
+    for (int k = 0; k < 4; k++) {
+        a->lo[k] = v[k] < a->lo[k] ? v[k] : a->lo[k];
+        a->hi[k] = v[k] > a->hi[k] ? v[k] : a->hi[k];
+    }
+}
+
+static NwBeArea nw_be_target_area(void)
+{
+    const NwBeSurf *s = nw_be.target;
+    return (NwBeArea){ 0, nw_be_row(s, s->th - nw_be.height), nw_be_col(s, nw_be.width), nw_be_row(s, s->th) };
+}
+
+/* Of a draw into the target, from a surface of the target's size. */
+static bool nw_be_glass_areas(const NwPacket *p, const NwCmd *c, const float (*waves)[4], NwBeGlass *g)
+{
+    const NwVuProg *mpg = c->mpg;
+    const char *name = mpg ? mpg->name : NULL;
+    NwVuProgram program = c->op == NW_CMD_SKIN ? nw_vu_skin_program(name) : nw_vu_program(name);
+    const NwMtlSnap *m = &p->mtls[c->mtl];
+    bool water = program == NW_VU_WATER;
+    if (program != NW_VU_TRIGLASS && program != NW_VU_SKNGLASS && !(water && waves)) {
+        return false;
+    }
+    NwVuObject o;
+    nw_be_object(p, c, program, &o);
+    float wave[2][4] = { { 1e30f, 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f, -1e30f } };
+    for (int i = 0; water && i < 32; i++) {
+        for (int k = 0; k < 4; k++) {
+            wave[0][k] = SDL_min(wave[0][k], waves[i][k]);
+            wave[1][k] = SDL_max(wave[1][k], waves[i][k]);
+        }
+    }
+    NwBeSpan a = { { 1e30f, 1e30f, 1e30f, 1e30f }, { -1e30f, -1e30f, -1e30f, -1e30f }, false };
+    if (c->op == NW_CMD_SKIN) {
+        const NwVu21SkinVertex *v = nw_be.posed + nw_be.pose[g->cmd];
+        for (uint32_t i = 0; i < c->skin->skin.nverts; i++) {
+            nw_be_span(&a, &o, v[i].pos, v[i].pos[3], v[i].tex[2] / 4096.0f, v[i].tex[3] / 4096.0f);
+        }
+    } else {
+        const NwVifMesh *mesh = &c->mesh->mesh;
+        for (uint32_t i = 0; i < mesh->nverts; i++) {
+            const NwVifVertex *v = &mesh->verts[i];
+            if (water) {
+                for (int k = 0; k < 2; k++) {
+                    nw_be_span(&a, &o, (const float[3]){ v->pos[0], v->pos[1] + wave[k][3], v->pos[2] }, 0.0f, 0.0f, 0.0f);
+                }
+                continue;
+            }
+            nw_be_span(&a, &o, v->pos, v->pos[3], v->tex[2] / 4096.0f, v->tex[3] / 4096.0f);
+        }
+    }
+    float to[2] = { m->vu[0], m->vu[1] };
+    if (water) {
+        for (int k = 0; k < 2; k++) {
+            a.lo[2 + k] = wave[0][k];
+            a.hi[2 + k] = wave[1][k];
+            to[k] = (m->vu[6 + k] * 8.0f - 32768.0f) * m->vu[4 + k];
+        }
+    }
+    const NwBeSurf *s = nw_be.target;
+    NwBeArea all = nw_be_target_area();
+    int w = nw_be_col(s, s->tw), h = nw_be_row(s, s->th);
+    for (int k = 0; k < 2; k++) {
+        a.lo[k] = a.behind || !(a.lo[k] > -1.0f) ? -1.0f : a.lo[k];
+        a.hi[k] = a.behind || !(a.hi[k] < 1.0f) ? 1.0f : a.hi[k];
+    }
+    if (a.lo[0] >= a.hi[0] || a.lo[1] >= a.hi[1]) {
+        g->draw = g->read = (NwBeArea){ 0 };
+        return true;
+    }
+    float vw = (float)(all.x1 - all.x0), vh = (float)(all.y1 - all.y0), t[4];
+    g->draw.x0 = SDL_max((int)((a.lo[0] + 1.0f) * 0.5f * vw) - 2 + all.x0, all.x0);
+    g->draw.x1 = SDL_min((int)((a.hi[0] + 1.0f) * 0.5f * vw) + 3 + all.x0, all.x1);
+    g->draw.y0 = SDL_max((int)((a.lo[1] + 1.0f) * 0.5f * vh) - 2 + all.y0, all.y0);
+    g->draw.y1 = SDL_min((int)((a.hi[1] + 1.0f) * 0.5f * vh) + 3 + all.y0, all.y1);
+    /* u, then v from the top down; frag's y factor is negative */
+    t[0] = (a.lo[0] * o.frag[0] + o.frag[2]) * m->vu[4] + a.lo[2] * m->vu[2] + to[0];
+    t[1] = (a.hi[0] * o.frag[0] + o.frag[2]) * m->vu[4] + a.hi[2] * m->vu[2] + to[0];
+    t[2] = 1.0f - (a.lo[1] * o.frag[1] + o.frag[3]) * m->vu[5] - a.hi[3] * m->vu[2] - to[1];
+    t[3] = 1.0f - (a.hi[1] * o.frag[1] + o.frag[3]) * m->vu[5] - a.lo[3] * m->vu[2] - to[1];
+    if (!(m->vu[4] >= 0.0f) || !(m->vu[5] >= 0.0f) || !(m->vu[2] >= 0.0f)) {
+        return false;
+    }
+    bool out = !(t[0] >= 0.0f && t[1] <= 1.0f && t[2] >= 0.0f && t[3] <= 1.0f);
+    if (out && (m->gs.wms != 1 || m->gs.wmt != 1 || !(t[0] > -1e6f && t[1] < 1e6f && t[2] > -1e6f && t[3] < 1e6f))) {
+        return false; /* it wraps around */
+    }
+    for (int k = 0; k < 4; k++) {
+        t[k] = SDL_clamp(t[k], 0.0f, 1.0f);
+    }
+    /* Whole tiles of 16, which are stored without being loaded first, and some more for the filter and the GPU's own sums. */
+    g->read.x0 = SDL_max((int)(t[0] * (float)w) - 4, 0) & ~15;
+    g->read.x1 = SDL_min(((int)(t[1] * (float)w) + 5 + 15) & ~15, w);
+    g->read.y0 = SDL_max((int)(t[2] * (float)h) - 4, 0) & ~15;
+    g->read.y1 = SDL_min(((int)(t[3] * (float)h) + 5 + 15) & ~15, h);
+    return true;
+}
+
+static void nw_be_glasses(const NwPacket *p)
+{
+    const NwBeSurf *s = nw_be.target;
+    const float(*waves)[4] = NULL;
+    bool same = true; /* the target is the size of the back buffer, which is bound now */
+    nw_be.nglass = 0;
+    for (uint32_t i = 0; i < p->ncmds; i++) {
+        const NwCmd *c = &p->cmds[i];
+        if (c->op == NW_CMD_TARGET) {
+            same = c->target.width == nw_be.width && c->target.height == nw_be.height && c->target.surf.tw == s->tw &&
+                   c->target.surf.th == s->th;
+        } else if (c->op == NW_CMD_WAVES && c->first < p->nwaves) {
+            waves = p->waves[c->first].wave;
+        }
+        if ((c->op != NW_CMD_DRAW && c->op != NW_CMD_DRAW_OT && c->op != NW_CMD_SKIN && c->op != NW_CMD_VERTS) ||
+            c->mtl == NW_MTL_NONE || !p->mtls[c->mtl].surf.addr) {
+            continue;
+        }
+        if (nw_be.nglass == nw_be.glasscap) {
+            uint32_t cap = nw_be.glasscap ? nw_be.glasscap * 2 : 64;
+            NwBeGlass *glass = SDL_realloc(nw_be.glass, cap * sizeof(*glass));
+            if (!glass) {
+                nw_be.nglass = 0;
+                return;
+            }
+            nw_be.glass = glass;
+            nw_be.glasscap = cap;
+        }
+        NwBeGlass *g = &nw_be.glass[nw_be.nglass++];
+        *g = (NwBeGlass){ .cmd = i, .addr = p->mtls[c->mtl].surf.addr };
+        const NwSurf *from = &p->mtls[c->mtl].surf;
+        bool drawn = c->op == NW_CMD_SKIN ? c->skin && nw_be.pose[i] != UINT32_MAX
+                                          : c->op != NW_CMD_VERTS && c->mesh && c->mesh->vao;
+        g->known = same && drawn && (from->addr == NW_SURF_BACK || (from->tw == s->tw && from->th == s->th)) &&
+                   nw_be_glass_areas(p, c, waves, g);
+    }
+}
+
+/* The scissor around what the command covers: false when that is nothing. */
+static bool nw_be_glass_begin(uint32_t cmd)
+{
+    const NwBeGlass *g = nw_be.through = nw_be_glass_of(cmd);
+    if (g && g->known) {
+        if (nw_be_area_none(&g->draw)) {
+            return g->addr == NW_SURF_FRONT; /* whose readers keep it copied */
+        }
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(g->draw.x0, g->draw.y0, g->draw.x1 - g->draw.x0, g->draw.y1 - g->draw.y0);
+    }
+    return true;
+}
+
+static void nw_be_glass_end(void)
+{
+    if (nw_be.through && nw_be.through->known && !nw_be_area_none(&nw_be.through->draw)) {
+        glDisable(GL_SCISSOR_TEST);
+    }
+    nw_be.through = NULL;
 }
 #endif
 
@@ -1875,8 +2435,21 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     nw_be_verts(p);
 #ifdef NW_GL21
     nw_be_poses(p);
+    nw_be_flakes_find(p);
     nw_be_batches(p);
+    nw_share_run(); /* what the batches' own did not take */
+    if (nw_be_posed_to) {
+        glBindBuffer(GL_ARRAY_BUFFER, nw_be.pose_vbo);
+        glUnmapBuffer(GL_ARRAY_BUFFER);
+        nw_be_posed_to = NULL;
+    }
+    if (nw_be_flakes.to) {
+        glBindBuffer(GL_ARRAY_BUFFER, nw_be_flakes.vbo);
+        glUnmapBuffer(GL_ARRAY_BUFFER);
+        nw_be_flakes.to = NULL;
+    }
     nw_be_fog_find(p);
+    nw_be_glasses(p);
 #else
     nw_be_ptls(p);
     nw_be_pool(p);
@@ -1900,6 +2473,10 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
     }
     uint32_t rects = 0;
     nw_be.nheld = 0;
+#ifdef NW_GL21
+    NwBeArea fill;
+    bool filling = false;
+#endif
     for (uint32_t i = 0; i < p->ncmds; i++) {
         const NwCmd *c = &p->cmds[i];
         nw_crash_phase(c->op <= NW_CMD_WAVES ? nw_be_cmd_names[c->op] : "command", i, p->ncmds);
@@ -1922,6 +2499,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             }
             continue;
         }
+        if (!nw_be_glass_begin(i)) {
+            continue;
+        }
 #endif
         switch (c->op) {
         case NW_CMD_DRAW:
@@ -1932,6 +2512,18 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             nw_be_clear(p, c);
             break;
         case NW_CMD_RECT:
+#ifdef NW_GL21
+            if (filling) {
+                if (!nw_be_area_none(&fill)) {
+                    glEnable(GL_SCISSOR_TEST);
+                    glScissor(fill.x0, fill.y0, fill.x1 - fill.x0, fill.y1 - fill.y0);
+                    nw_be_rect(p, c, rects);
+                    glDisable(GL_SCISSOR_TEST);
+                }
+                rects++;
+                break;
+            }
+#endif
             nw_be_rect(p, c, rects++);
             break;
         case NW_CMD_SPRITES:
@@ -1939,6 +2531,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             break;
         case NW_CMD_TARGET:
             nw_be_target(c);
+#ifdef NW_GL21
+            filling = nw_be_fill(p, i, &fill);
+#endif
             break;
         case NW_CMD_SKIN:
             nw_be_skin(p, c);
@@ -1962,9 +2557,13 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             }
             break;
         }
+#ifdef NW_GL21
+        nw_be_glass_end();
+#endif
     }
 #ifdef NW_GL21
     nw_vu21_fog(NW_VU21_FOG_NONE);
+    nw_vu21_end();
 #endif
     nw_be_gems_flush(p, NULL);
     nw_gl_wireframe(false);
@@ -2075,7 +2674,9 @@ static void nw_be_present(NwBeSurf *back, int bw, int bh, int x, int y, int w, i
     glUniform4f(nw_be.present_rect, 0.0f, 1.0f - (float)rows / (float)nw_be_row(back, back->th),
                 (float)cols / (float)nw_be_col(back, back->tw), 1.0f);
     glBindVertexArray(nw_be.present_vao);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     return;
 #endif
     glActiveTexture(GL_TEXTURE0 + 2);

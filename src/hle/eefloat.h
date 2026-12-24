@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define NW_EE_MAX 0x1.fffffep128
+#define NW_EE_PAST UINT64_C(0x1FFFFFFF) /* a double's bits past a single's */
 
 float nw_ee_hermite(float at, float t0, float t1, float dtime, float v0, float v1, float s0, float s1);
 
@@ -26,13 +27,16 @@ static inline double nw_ee_round(double x, double err)
     if (x == 0.0) {
         return x;
     }
-    int e;
-    double m = frexp(x, &e);
-    double t = trunc(ldexp(m, 24));
-    if (t == ldexp(m, 24) && err != 0.0 && (err < 0.0) != (x < 0.0)) {
-        t -= copysign(fabs(m) == 0.5 ? 0.5 : 1.0, x);
+    /* Every value here is a normal double, so its bits are cut instead of frexp's fraction. */
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    if (bits & NW_EE_PAST) {
+        bits &= ~NW_EE_PAST;
+    } else if (err != 0.0 && (err < 0.0) != (x < 0.0)) {
+        bits -= NW_EE_PAST + 1;
     }
-    double r = ldexp(t, e - 24);
+    double r;
+    memcpy(&r, &bits, sizeof(r));
     if (fabs(r) > NW_EE_MAX) {
         return copysign(NW_EE_MAX, r);
     }
@@ -60,13 +64,16 @@ static inline double nw_ee_nearest(double x)
 
 static inline double nw_ee_guard(double x, double other)
 {
-    int ex, eo;
-    frexp(x, &ex);
-    frexp(other, &eo);
-    if (x == 0.0 || other == 0.0 || ex >= eo) {
+    uint64_t bits, by;
+    memcpy(&bits, &x, sizeof(bits));
+    memcpy(&by, &other, sizeof(by));
+    int below = (int)(by >> 52 & 0x7FF) - (int)(bits >> 52 & 0x7FF);
+    if (x == 0.0 || other == 0.0 || below <= 0) {
         return x;
     }
-    return ldexp(trunc(ldexp(x, 25 - eo)), eo - 25);
+    bits &= below < 25 ? ~UINT64_C(0) << (28 + below) : UINT64_C(1) << 63;
+    memcpy(&x, &bits, sizeof(x));
+    return x;
 }
 
 static inline double nw_ee_add(double a, double b)

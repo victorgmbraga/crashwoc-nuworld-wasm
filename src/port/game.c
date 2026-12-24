@@ -131,6 +131,12 @@ uint64_t nw_game_us(void)
     return edges * nw_game.clock.timing.period / 1000 + (edges == nw_game.spent_edge ? nw_game.spent_us : 0);
 }
 
+/* nw_game_us for the other threads: without what the running EE thread has spent since the edge. */
+uint64_t nw_game_edge_us(void)
+{
+    return nw_clock_edges(&nw_game.clock) * nw_game.clock.timing.period / 1000;
+}
+
 void nw_game_spend_us(uint64_t us)
 {
     uint64_t edges = nw_clock_edges(&nw_game.clock), period = nw_game.clock.timing.period / 1000;

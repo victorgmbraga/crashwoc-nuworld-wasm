@@ -19,6 +19,9 @@ typedef struct NwGpuMesh {
     unsigned int vao, vbo, ibo;
     uint32_t live; /* the renderer's: 1 + its place among the uploaded objects, 0 none */
     uint64_t serial; /* the renderer's: no other upload has it */
+    uint32_t arena, vat, iat; /* batch21.c's */
+    float box[2][3];
+    uint8_t alpha_min;
 } NwGpuMesh;
 
 typedef struct NwGpuTex {
@@ -40,6 +43,7 @@ typedef struct NwGpuSkin {
     unsigned int vao, vbo, ibo;
     NwVuTexels deltas;
     uint32_t live;
+    uint32_t arena, iat; /* batch21.c's */
 } NwGpuSkin;
 
 /* The back or front buffer or a target's GS address (0: none), tw x th a power of two. */
@@ -102,7 +106,8 @@ typedef struct NwZClut {
 typedef enum NwVertsMode {
     NW_VERTS_GS,   /* GS coordinates (x, y 12.4, z), s and t x4096, unlit: a DIRECT GIF packet's */
     NW_VERTS_TRIS, /* points under the local matrix, s and t x4096, through the command's program */
-    NW_VERTS_SPRITE, /* points under the local matrix, each corner moved by tex.zw GS units before the divide */
+    NW_VERTS_SPRITE, /* points under the local matrix, each corner moved by tex.zw GS units before the divide;
+                      * GL 2.1: the first corners alone, a command's all of one tex and colour */
 } NwVertsMode;
 
 /* NuRndrSetViewMtx's world-to-GS matrix, XYOFFSET and SCISSOR. */
