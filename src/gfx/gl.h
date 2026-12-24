@@ -36,6 +36,7 @@ typedef char GLchar;
 typedef short GLshort;
 typedef unsigned short GLushort;
 typedef ptrdiff_t GLsizeiptr;
+typedef ptrdiff_t GLintptr;
 
 #define GL_FALSE 0
 #define GL_TRUE 1
@@ -46,6 +47,7 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_TRIANGLE_STRIP 0x0005
 #define GL_NEVER 0x0200
 #define GL_LESS 0x0201
+#define GL_GEQUAL 0x0206
 #define GL_SRC_ALPHA 0x0302
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_DST_ALPHA 0x0304
@@ -109,6 +111,11 @@ typedef ptrdiff_t GLsizeiptr;
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_ELEMENT_ARRAY_BUFFER 0x8893
 #define GL_STREAM_DRAW 0x88E0
+#define GL_ALPHA_TEST 0x0BC0
+#define GL_MAP_WRITE_BIT 0x0002
+#define GL_MAP_INVALIDATE_RANGE_BIT 0x0004
+#define GL_MAP_INVALIDATE_BUFFER_BIT 0x0008
+#define GL_MAP_UNSYNCHRONIZED_BIT 0x0020
 #define GL_STATIC_DRAW 0x88E4
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
@@ -228,7 +235,18 @@ typedef ptrdiff_t GLsizeiptr;
         GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter)) \
     X(void, glBindAttribLocation, (GLuint program, GLuint index, const GLchar *name)) \
     X(void, glFinish, (void)) \
-    X(void, glUniform1f, (GLint location, GLfloat v0))
+    X(void, glUniform1f, (GLint location, GLfloat v0)) \
+    NW_GL_FUNCTIONS_21(X)
+#ifdef NW_GL21 /* a browser has none of them */
+#define NW_GL_FUNCTIONS_21(X) \
+    X(void, glDrawRangeElementsBaseVertex, (GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, \
+                                            const void *indices, GLint base)) \
+    X(void *, glMapBufferRange, (GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access)) \
+    X(GLboolean, glUnmapBuffer, (GLenum target)) \
+    X(void, glAlphaFunc, (GLenum func, GLfloat ref))
+#else
+#define NW_GL_FUNCTIONS_21(X)
+#endif
 
 #define NW_GL_DECLARE(ret, name, params) \
     typedef ret (NW_GLAPI *PFN_nw_##name) params; \
@@ -303,6 +321,10 @@ NW_GL_FUNCTIONS(NW_GL_DECLARE)
 #define glUniform4f nw_glUniform4f
 #define glDrawElements nw_glDrawElements
 #define glDrawRangeElements nw_glDrawRangeElements
+#define glDrawRangeElementsBaseVertex nw_glDrawRangeElementsBaseVertex
+#define glMapBufferRange nw_glMapBufferRange
+#define glUnmapBuffer nw_glUnmapBuffer
+#define glAlphaFunc nw_glAlphaFunc
 #define glDrawArrays nw_glDrawArrays
 #define glDrawArraysInstanced nw_glDrawArraysInstanced
 #define glVertexAttribDivisor nw_glVertexAttribDivisor

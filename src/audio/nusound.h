@@ -1,4 +1,5 @@
-/* NUSOUND.IRX runs on the calling thread; its stream thread's ticks catch up at each call. */
+/* NUSOUND.IRX runs on the calling thread; its stream thread's ticks catch up at each call,
+ * or before it on nw_nusound_thread_start's. */
 #ifndef NUWORLD_AUDIO_NUSOUND_H
 #define NUWORLD_AUDIO_NUSOUND_H
 
@@ -16,6 +17,14 @@ void nw_nusound_init(const struct NwVfs *vfs, uint64_t (*now_us)(void));
 
 /* ProcessEECommand: function 0 runs the batch in send; every call copies the reply into recv. */
 void nw_nusound_rpc(unsigned fno, const void *send, size_t ssize, void *recv, size_t rsize);
+
+/* A thread that catches up at each edge, so the game thread's calls find little left to do: as the IOP did, beside the
+ * EE. Its clock must be one another thread may read. Start before the game thread, stop before the clock goes. */
+bool nw_nusound_thread_start(uint64_t (*wait_edge)(uint64_t seen, int32_t timeout_ms), uint64_t (*now_us)(void));
+void nw_nusound_thread_stop(void);
+/* Around reads of nw_nusound_irx and the SPU from outside the module. */
+void nw_nusound_lock(void);
+void nw_nusound_unlock(void);
 
 void nw_nusound_cd_moved(void);
 

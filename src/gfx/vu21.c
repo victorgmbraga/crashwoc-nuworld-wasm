@@ -13,7 +13,9 @@
 #include "gfx/vif.h"
 #include "platform/log.h"
 
-/* v_col carries every scale, so that the fragment program is one product. GS alpha 0x80 is 1.0 in the frame. */
+/* v_col carries every scale, so that the fragment program is one product. GS alpha 0x80 is 1.0 in the frame.
+ * The varyings are whole vec4s: Mesa packs smaller ones across each other, and Lima's compiler then takes an instruction
+ * for each half where one loads, samples, multiplies and adds. */
 static const char nw_vu21_vs[] =
     "attribute vec4 a_pos;\n" /* x, y, z, the normal's x */
     "attribute vec4 a_tex;\n" /* u, v x4096, the normal's y, z x4096 */
@@ -27,25 +29,26 @@ static const char nw_vu21_vs[] =
     "uniform vec4 u_sprite;\n"
     "uniform vec4 u_uv[4];\n"
     "uniform vec4 u_vu[2];\n"
+    "uniform float u_none;\n" /* never set, so 0: a constant would be packed away, and the colours split over the gap */
     "uniform vec4 u_scale;\n" /* the colour's, the alpha's, the v's offset and factor (a surface is upside down) */
     "#define SCREEN (PROGRAM == WATER || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS)\n"
     "#define NORMALUV (PROGRAM == TRIXUV || PROGRAM == SKINXUV || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS)\n"
     "#if SCREEN\n"
     "uniform vec4 u_gs;\n" /* clip space to GS x and y: factors, offsets */
-    "varying vec3 v_uvw;\n"
+    "varying vec4 v_uvw;\n"
     "#endif\n"
     "#if FOG\n"
     "uniform vec4 u_fogcol;\n" /* and the share of the nearest */
     "uniform vec4 u_fogat[3];\n"
     "#if FOG == 1\n"
-    "varying vec3 v_fog;\n"
+    "varying vec4 v_fog;\n"
     "#endif\n"
     "#endif\n"
     "#if PROGRAM == WATERUV || PROGRAM == WATER\n"
     "uniform vec4 u_wave[32];\n"
     "#endif\n"
     "varying vec4 v_col;\n"
-    "varying vec2 v_uv;\n"
+    "varying vec4 v_uv;\n"
     "void main()\n"
     "{\n"
     "    vec4 c;\n"
@@ -110,7 +113,7 @@ static const char nw_vu21_vs[] =
     /* The frame copy is read at the pixel's own place, moved by st: linear on the screen, so times w here. */
     "#if SCREEN\n"
     "    vec2 at = (gl_Position.xy * u_gs.xy + gl_Position.w * u_gs.zw) * u_vu[1].xy + st * gl_Position.w;\n"
-    "    v_uvw = vec3(at.x, u_scale.z * gl_Position.w + at.y * u_scale.w, gl_Position.w);\n"
+    "    v_uvw = vec4(at.x, u_scale.z * gl_Position.w + at.y * u_scale.w, gl_Position.w, 0.0);\n"
     "#endif\n"
     /* The fog's share by the distance, in four straight pieces; perspective makes it linear over the triangle too. */
     "#if FOG\n"
@@ -118,25 +121,25 @@ static const char nw_vu21_vs[] =
     "    float share = u_fogcol.a + dot(clamp((far - u_fogat[0]) * u_fogat[1], 0.0, 1.0), u_fogat[2]);\n"
     "    v_col.rgb *= 1.0 - share;\n"
     "#if FOG == 1\n"
-    "    v_fog = u_fogcol.rgb * share;\n"
+    "    v_fog = vec4(u_fogcol.rgb * share, share * u_none);\n"
     "#endif\n"
     "#endif\n"
-    "    v_uv = vec2(st.x, u_scale.z + st.y * u_scale.w);\n"
+    "    v_uv = vec4(st.x, u_scale.z + st.y * u_scale.w, 0.0, 0.0);\n"
     "}\n";
 
 static const char nw_vu21_fs[] =
     "varying vec4 v_col;\n"
-    "varying vec2 v_uv;\n"
+    "varying vec4 v_uv;\n"
     "uniform sampler2D u_tex;\n"
     "uniform float u_aref;\n"
     "#if PROGRAM == WATER || PROGRAM == TRIGLASS || PROGRAM == SKNGLASS\n"
-    "varying vec3 v_uvw;\n"
-    "#define TEXEL texture2DProj(u_tex, v_uvw)\n"
+    "varying vec4 v_uvw;\n"
+    "#define TEXEL texture2DProj(u_tex, v_uvw.xyz)\n"
     "#else\n"
-    "#define TEXEL texture2D(u_tex, v_uv)\n"
+    "#define TEXEL texture2D(u_tex, v_uv.xy)\n"
     "#endif\n"
     "#if FOG == 1\n"
-    "varying vec3 v_fog;\n"
+    "varying vec4 v_fog;\n"
     "#endif\n"
     "void main()\n"
     "{\n"
@@ -160,7 +163,7 @@ static const char nw_vu21_fs[] =
     "    c.rgb = c.aaa;\n"
     "#endif\n"
     "#if FOG == 1\n"
-    "    c.rgb += v_fog;\n"
+    "    c += v_fog;\n"
     "#endif\n"
     "    gl_FragColor = c;\n"
     "}\n";
@@ -187,6 +190,9 @@ static bool nw_vu_alpha = true;
 static float nw_vu21_wave[32][4];
 static uint32_t nw_vu21_waves;
 static const NwVuObject *nw_vu21_object;
+static bool nw_vu21_testing; /* GL_ALPHA_TEST */
+static bool nw_vu21_sure;  /* no pixel of the draw fails the alpha test */
+static bool nw_vu21_clear; /* nor is any far enough for fog */
 
 static GLuint nw_vu21_shader(GLenum type, const char *head, const char *src)
 {
@@ -263,6 +269,7 @@ bool nw_vu_init(void)
 {
     memset(nw_vu21, 0, sizeof(nw_vu21));
     nw_vu_unbound();
+    nw_vu21_testing = false;
     return true;
 }
 
@@ -336,9 +343,67 @@ static void nw_vu21_sampler(NwVuTexture *t, const NwMtlState *s)
     t->sampler = want;
 }
 
+/* A discard keeps the Mali from testing Z before it shades, and the fog is more to shade: for most of the world's draws
+ * the least alpha and the farthest corner tell that neither would do anything. */
+static bool nw_vu21_passes(NwVuProgram program, const NwVuMaterial *m)
+{
+    if (!m->state.ate || m->state.atst == 1) {
+        return true;
+    }
+    if (m->state.atst != 5 && m->state.atst != 6) {
+        return false;
+    }
+    float a = m->alpha_min;
+    if (program == NW_VU_TRICA) {
+        return false; /* lit */
+    }
+    if (program == NW_VU_SKIN || program == NW_VU_SKINXUV || program == NW_VU_SKNGLASS || program == NW_VU_TRIXUV ||
+        program == NW_VU_TRIGLASS || program == NW_VU_WATER) {
+        a = SDL_clamp(m->diffuse[3], 0.0f, 255.0f);
+    }
+    if (m->tex && m->tex->index) {
+        a *= m->tex->surface ? 0.0f : (float)m->tex->alpha_min / 128.0f;
+    }
+    /* as nw_vu_pass has it, less what 16-bit floats lose in three steps */
+    return a * (1.0f - 0.0015f) >= (float)m->state.aref + (m->state.atst == 6 ? 1.0f : 0.0f) - 0.25f;
+}
+
+/* False when the box is off the screen; far: the distance of its farthest corner. */
+static bool nw_vu21_seen(const NwVuObject *o, const float (*box)[3], float *far)
+{
+    const float *l = o->lv;
+    int out[5] = { 0 };
+    float deep = 0.0f;
+    *far = 0.0f;
+    for (int i = 0; i < 8; i++) {
+        float p[3] = { box[i & 1][0], box[i >> 1 & 1][1], box[i >> 2][2] }, c[4];
+        for (int k = 0; k < 4; k++) {
+            c[k] = l[k] * p[0] + l[4 + k] * p[1] + l[8 + k] * p[2] + l[12 + k];
+        }
+        out[0] += c[0] > c[3];
+        out[1] += c[0] < -c[3];
+        out[2] += c[1] > c[3];
+        out[3] += c[1] < -c[3];
+        out[4] += c[3] <= 0.0f;
+        if (c[3] > deep) {
+            deep = c[3];
+            *far = c[3] / SDL_max(c[3] - c[2], 1e-4f);
+        }
+    }
+    return out[0] < 8 && out[1] < 8 && out[2] < 8 && out[3] < 8 && out[4] < 8;
+}
+
 uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial *m, NwMtlPass pass[2])
 {
-    (void)program;
+    nw_vu21_clear = false;
+    if (m->box) {
+        float far;
+        if (!nw_vu21_seen(o, m->box, &far)) {
+            return 0;
+        }
+        nw_vu21_clear = nw_vu21_fogged == NW_VU21_FOG_DEPTH && far * 1.001f <= nw_vu21_curve.at[0][0];
+    }
+    nw_vu21_sure = nw_vu21_passes(program, m);
     static const GLenum ztst[4] = { GL_NEVER, GL_ALWAYS, GL_LEQUAL, GL_LESS };
     nw_vu21_object = o;
     glDepthFunc(ztst[m->state.ztst & 3]);
@@ -346,7 +411,31 @@ uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial 
         nw_vu_bind(0, m->tex->index);
         nw_vu21_sampler((NwVuTexture *)m->tex, &m->state);
     }
-    return nw_mtl_passes(&m->state, pass);
+    uint32_t n = nw_mtl_passes(&m->state, pass);
+    return nw_vu21_sure ? 1 : n; /* the second is what fails */
+}
+
+/* func 0: none. A discard in the program would take four instructions more. */
+static void nw_vu21_alpha_test(GLenum func, float ref)
+{
+    static GLenum had;
+    static float at;
+    if (!func != !nw_vu21_testing) {
+        nw_vu21_testing = func != 0;
+        if (func) {
+            glEnable(GL_ALPHA_TEST);
+        } else {
+            glDisable(GL_ALPHA_TEST);
+        }
+    }
+    if (func && (had != func || at != ref)) {
+        glAlphaFunc(had = func, at = ref);
+    }
+}
+
+void nw_vu21_end(void)
+{
+    nw_vu21_alpha_test(0, 0.0f);
 }
 
 /* The program follows from the pass, so all of the state is set here. */
@@ -380,8 +469,14 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
         static const uint8_t opposite[TESTS] = { TEST_NONE, TEST_LT, TEST_GE, TEST_NE, TEST_EQ };
         test = opposite[test];
     }
-    if (test == TEST_GE && ref <= 0.0f) {
+    if (nw_vu21_sure || (test == TEST_GE && ref <= 0.0f)) {
         test = TEST_NONE;
+    }
+    if ((test == TEST_GE || test == TEST_LT) && ref <= 128.0f) { /* the GPU has these two, in steps of 1 / 255 */
+        nw_vu21_alpha_test(test == TEST_GE ? GL_GEQUAL : GL_LESS, (ref - 0.5f) / 128.0f);
+        test = TEST_NONE;
+    } else {
+        nw_vu21_alpha_test(0, 0.0f);
     }
     if (test == TEST_GE || test == TEST_LT) {
         ref -= 0.25f; /* the GPU's product is not the GS's to the last bit */
@@ -389,7 +484,7 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
     bool textured = m->tex && m->tex->index;
     bool surface = textured && m->tex->surface;
     /* A frame copy has its fog. */
-    int fog = !nw_vu21_fogged || surface                                      ? FOG_NONE
+    int fog = !nw_vu21_fogged || nw_vu21_clear || surface                                      ? FOG_NONE
               : !m->state.abe || (!b.as_colour && b.dst != NW_BLEND_ONE)      ? FOG_BLEND
               : b.as_colour                                                   ? FOG_NONE
                                                                               : FOG_FADE;
@@ -517,6 +612,7 @@ void nw_vu_texture(NwVuTexture *tex, const NwTex *t)
     glGenTextures(1, &tex->index);
     glBindTexture(GL_TEXTURE_2D, tex->index);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)t->nlevels - 1);
+    tex->alpha_min = 0xFF;
     uint8_t *rgba = SDL_malloc((size_t)t->levels[0].width * t->levels[0].height * 4);
     for (uint32_t l = 0; rgba && l < t->nlevels; l++) {
         const NwTexLevel *level = &t->levels[l];
@@ -526,10 +622,12 @@ void nw_vu_texture(NwVuTexture *tex, const NwTex *t)
             if (!t->tcc) {
                 rgba[i * 4 + 3] = 0x80;
             }
+            tex->alpha_min = SDL_min(tex->alpha_min, rgba[i * 4 + 3]);
         }
         glTexImage2D(GL_TEXTURE_2D, (GLint)l, GL_RGBA8, (GLsizei)level->width, (GLsizei)level->height, 0, GL_RGBA,
                      GL_UNSIGNED_BYTE, rgba);
     }
+    tex->alpha_min = rgba ? tex->alpha_min : 0;
     SDL_free(rgba);
     nw_vu_unbound();
 }

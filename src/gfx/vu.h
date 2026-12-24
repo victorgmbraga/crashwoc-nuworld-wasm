@@ -94,6 +94,10 @@ typedef struct NwVuMaterial {
     NwMtlState state;
     const NwVuZClut *zclut;
     const NwVuTexture *dst;
+#ifdef NW_GL21
+    uint8_t alpha_min;      /* no vertex colour's alpha is less; 0 when it is not known */
+    const float (*box)[3];  /* the least and the most x, y, z of the vertices; NULL not known */
+#endif
 } NwVuMaterial;
 
 /* Floats the vertex programs read by index: a texture buffer, or a 2D texture where the driver's buffers are small. */
@@ -136,6 +140,8 @@ typedef enum NwVu21Fog {
 } NwVu21Fog;
 void nw_vu21_fog_table(const uint8_t table[256][4], const float depth[2]);
 void nw_vu21_fog(NwVu21Fog fog);
+/* After the last draw: leaves no state that other programs would not expect. */
+void nw_vu21_end(void);
 void nw_vu21_skin_attribs(size_t offset);
 #endif
 /* MSCAL 0x302: skin in tri, skinxuv in xformuv, sknglass in glass; NW_VU_PROGRAMS for the other packages. */

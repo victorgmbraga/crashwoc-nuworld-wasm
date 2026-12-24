@@ -738,6 +738,7 @@ static size_t nw_boot_crash_state(char *out, size_t size)
 static bool nw_game_parked(void)
 {
     NwGameState state = nw_game_state() == NW_GAME_RUNNING ? nw_game_stop(NW_GAME_PARK_MS) : nw_game_state();
+    nw_nusound_thread_stop();
     if (state == NW_GAME_RUNNING) {
         nw_log_warn(NW_LOG_GAME, "the game thread did not stop within %d ms", NW_GAME_PARK_MS);
         return false;
@@ -1481,7 +1482,13 @@ static int nw_boot(const char *data_dir, int hardware_speed, float aspect, NwPla
         nw_log_warn(NW_LOG_AUDIO, "no sound: %s", SDL_GetError());
     }
     nw_stub_set_continue(true);
+#ifdef NW_GL21
+    if (!nw_nusound_thread_start(nw_game_watch_edge, nw_game_edge_us)) {
+        nw_log_warn(NW_LOG_AUDIO, "no sound thread: %s", SDL_GetError()); /* the game thread's calls do it all */
+    }
+#endif
     if (!nw_game_start(nw_game_main, 1, nw_game_argv)) {
+        nw_nusound_thread_stop();
         nw_log_error(NW_LOG_GAME, "no game thread: %s", SDL_GetError());
         nw_audio_close();
         nw_window_close(&b->platform);

@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include "audio/irx.h"
+#include "audio/nusound.h"
 #include "audio/spu2.h"
 #include "game/font3d.h"
 #include "game/gametypes.h"
@@ -80,7 +81,9 @@ static void nw_subtitles_draw(void)
     if (cutmovie < 0 && (screendump ? save_paused : Paused)) {
         return;
     }
+    nw_nusound_lock();
     const char *text = nw_subtitles_current();
+    nw_nusound_unlock();
     if (text && pNuCam) {
         static const char *last;
         static NwSubtitleLayout layout;
