@@ -32,6 +32,7 @@ schema = 1
 "nu3d/nulight:NuLightPolyHaze" = "45050835371baf49"
 "nu3d/nulight:NuLightProcessSpot" = "4c382436bbf531c4"
 "nu3d/numtl:CreateStateBlock" = "b5455913d9400d9c"
+"nu3d/numtl:NuMtlAnimate" = "122746b9851e6807"
 "nu3d/numtl:NuMtlBuildRenderList" = "876804d931d351a2"
 "nu3d/nurndr:NuHGobjRndr" = "6daa53bd048f6b33"
 "nu3d/nurndr:NuHGobjRndrMtxDwa" = "df7f13662ece1e35"

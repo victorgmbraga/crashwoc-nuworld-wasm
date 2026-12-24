@@ -45,7 +45,7 @@ schema = 1
 "nu3d/nunode" = { treatment = "compile" }
 # nugscn defines a global ReadNuIFFGeomVtx too; dead: NuNodeRead, ReadNuIFFTextureSet
 "nu3d/nuscene" = { treatment = "compile", override = ["NuNodeRead", "ReadNuIFFTextureSet"], rename = { ReadNuIFFGeomVtx = "ReadNuIFFGeomVtx__nuscene" } }
-"nu3d/numtl" = { treatment = "compile", override = ["CreateStateBlock", "NuMtlBuildRenderList"], wrap = ["NuMtlRelease"] }
+"nu3d/numtl" = { treatment = "compile", override = ["CreateStateBlock", "NuMtlAnimate", "NuMtlBuildRenderList"], wrap = ["NuMtlRelease"] }
 "nu3d/nutex" = { treatment = "compile", override = ["NuTexCreateNative"], expose = ["tinfo", "tpid", "tex_allocmax"] }
 # NuRndrFxCode's Z-byte light passes are unreachable here (depth CLUTs instead).
 "nu3d/nurndr" = { treatment = "compile", override = ["*"], keep = ["NuHGobjEval*", "ClipLinePoint", "NuRndrEndScene",
