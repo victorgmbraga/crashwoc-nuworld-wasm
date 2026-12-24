@@ -1,0 +1,3 @@
+{
+  "ignoreRepositories": ["decomp", ".web-toolchain/emsdk"]
+}
