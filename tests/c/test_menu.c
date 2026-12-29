@@ -6,12 +6,15 @@
 #include "game/creature.h"
 #include "game/game.h"
 #include "game/gametypes.h"
+#include "game/panel.h"
 #include "gameplay/gameplay.h"
+#include "gameplay/lowerscreen.h"
 #include "gameplay/menupaint.h"
 #include "gameplay/menupics.h"
 #include "gameplay/menusave.h"
 #include "gameplay/nativemenu.h"
 #include "gameplay/previews.h"
+#include "gfx/lowerview.h"
 #include "gfx/packet.h"
 #include "gfx/rndr.h"
 #include "menulayout.h"
@@ -22,6 +25,8 @@
 #include "menus/question.h"
 #include "menus/rowtext.h"
 #include "nu3d/nucamera.h"
+#include "nu3d/nugobj.h"
+#include "nu3d/nugscn.h"
 #include "nu3d/numtl.h"
 #include "nu3d/nurndr.h"
 #include "nu3d/nutex.h"
@@ -29,9 +34,11 @@
 #include "numath/nutrig.h"
 #include "nups2/ps2ctl.h"
 #include "platform/paths.h"
+#include "platform/update.h"
 #include "port/autosave.h"
 #include "port/menu.h"
 #include "port/names.h"
+#include "port/presence.h"
 #include "port/rev.h"
 #include "port/saves.h"
 #include "port/text3d.h"
@@ -41,12 +48,14 @@
 extern struct game_s Game;
 extern s32 LANGUAGEOPTION, TimeTrial, Level, Paused, fadeval, editor_active, ForceRestart;
 extern s32 cutmovie, new_mode, new_level, stick_bits, stick_bits_db, pause_dir;
-extern s32 Hub, last_hub, jonframe1;
+extern s32 Hub, last_hub, jonframe1, Demo;
 extern u8 hublevelopen[6][6];
 extern u16 plr_items, new_lev_flags;
-extern struct panelcount_s plr_lives;
+extern struct panelcount_s plr_crates, plr_lives;
+extern volatile s32 bgload_complete;
+extern s32 DESTRUCTIBLECRATECOUNT, DESTRUCTIBLEBONUSCRATECOUNT, bonus_crates_destroyed, bonus_lives;
 extern s32 GameMode, LivesLost, Bonus, Death, GemPath, qseed, sapphire_relics, gold_relics, platinum_relics;
-extern int nw_hz, no_default_font, PS2_REZ_W, PS2_REZ_H, PS2_VCNTR_X, PS2_VCNTR_Y;
+extern int nw_hz, no_default_font, ps2video_novsync, PS2_REZ_W, PS2_REZ_H, PS2_VCNTR_X, PS2_VCNTR_Y;
 extern struct numtx_s numtx_identity;
 extern struct numtl_s *pause_src_mtl;
 extern struct cursor_s Cursor;
@@ -68,6 +77,12 @@ extern struct powerdata_s PData[6];
 extern u8 temp_surround, temp_music_volume;
 extern s32 game_music;
 extern f32 musicvol_mul;
+extern struct crateeditor_s crate_list[];
+extern struct nugscn_s *crate_scene;
+int NuPs2ScreenSwap(int vsync);
+void InitObjectTable(void);
+void MiniGameReset(void);
+void tbInit(void);
 void GameAudioUpdate(void);
 void GetMenuInfo(struct cursor_s *cursor);
 void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad);
@@ -122,6 +137,7 @@ static struct cursor_s open_menu(int menu)
 #define RIGHT 0x2000
 #define DOWN 0x4000
 #define LEFT 0x8000
+#define L2 0x1
 #define R1 0x8
 #define CROSS 0x40
 #define TRIANGLE 0x10
@@ -641,6 +657,81 @@ static void native_from_outside(void)
     CHECK(Cursor.menu == 0);
 }
 
+static void native_pauses_by_itself(void)
+{
+    play(14);
+    CHECK(nw_native_pause() && Cursor.menu == 3 && pause_dir == 1);
+    ticks(FULL + 2);
+    CHECK(Cursor.menu == NW_MENU_NATIVE && Paused == FULL && nw_native_pause() && Paused == FULL);
+    tick(CROSS);
+    CHECK(!nw_native_pause());
+    resumed();
+    fadeval = 1;
+    CHECK(!nw_native_pause() && Cursor.menu == -1);
+    fadeval = 0;
+    Demo = 1;
+    CHECK(nw_native_pause() && Cursor.menu == -1 && pause_dir == 0);
+    Demo = 0;
+    play(0x25);
+    CHECK(nw_native_pause() && Cursor.menu == -1 && pause_dir == 0);
+
+    play(14);
+    nw_gameplay_rest();
+    nw_gameplay_swap();
+    CHECK(Cursor.menu == 3 && pause_dir == 1);
+    play(14);
+    fadeval = 1;
+    nw_gameplay_rest();
+    for (int i = 0; i < 30; i++) {
+        nw_gameplay_swap();
+    }
+    CHECK(Cursor.menu == -1);
+    fadeval = 0;
+    nw_gameplay_swap();
+    CHECK(Cursor.menu == 3 && pause_dir == 1);
+    play(14);
+    nw_gameplay_swap();
+    CHECK(Cursor.menu == -1);
+
+    play(14);
+    pause();
+    tick(START);
+    CHECK(pause_dir == 2);
+    nw_gameplay_rest();
+    nw_gameplay_swap();
+    for (int i = 0; i < 60 && Cursor.menu != 3; i++) {
+        tick(0);
+        nw_gameplay_swap();
+    }
+    CHECK(Cursor.menu == 3 && pause_dir == 1 && Paused == 0);
+    play(14);
+    nw_gameplay_swap();
+    CHECK(Cursor.menu == -1);
+}
+
+static void update_from_title(void)
+{
+    static const struct {
+        NwUpdateNotice notice;
+        bool asked;
+    } cases[] = { { NW_UPDATE_QUIET, false }, { NW_UPDATE_OUT, true }, { NW_UPDATE_LOADS, false },
+                  { NW_UPDATE_FAILS, true },  { NW_UPDATE_FULL, true } };
+    for (size_t i = 0; i < SDL_arraysize(cases); i++) {
+        nw_update_show(&(NwUpdateState){ .notice = cases[i].notice });
+        play(14);
+        Cursor = open_menu(0);
+        ticks(8);
+        CHECK(Cursor.menu == 0 && !nw_update_asked());
+        tap(L2);
+        CHECK(Cursor.menu == 0 && nw_update_asked() == cases[i].asked);
+        Cursor = open_menu(3);
+        ticks(8);
+        tap(L2);
+        CHECK(!nw_update_asked());
+    }
+    nw_update_show(&(NwUpdateState){ .notice = NW_UPDATE_QUIET });
+}
+
 static void native_disturbed(void)
 {
     play(14);
@@ -957,6 +1048,258 @@ static void play_a_level(const char *root)
     new_lev_flags = 0;
     tap(CROSS);
     CHECK(new_level == HData[0].level[0]);
+    Game = was;
+}
+
+static NwPresenceSnap at(int level)
+{
+    return (NwPresenceSnap){ .valid = true, .level = level, .hub = -1, .cutmovie = -1, .menu = -1 };
+}
+
+static void lower_screen_kinds(void)
+{
+    static const int dark[] = { -1, 0x23, 0x24, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B };
+    NwPresenceSnap s = at(0x25);
+    CHECK(nw_lowerscreen_kind(&s) == NW_LOWER_ROOM);
+    s.hub = 2;
+    s.paused = true;
+    CHECK(nw_lowerscreen_kind(&s) == NW_LOWER_ROOM);
+    for (int level = 0; level < NW_LEVELS; level++) {
+        s = at(level);
+        CHECK(nw_lowerscreen_kind(&s) == NW_LOWER_LEVEL);
+    }
+    s.paused = s.time_trial = true;
+    s.bonus = 2;
+    CHECK(nw_lowerscreen_kind(&s) == NW_LOWER_LEVEL);
+    for (size_t i = 0; i < SDL_arraysize(dark); i++) {
+        s = at(dark[i]);
+        CHECK(nw_lowerscreen_kind(&s) == NW_LOWER_DARK);
+    }
+    for (int level = 1; level <= 0x25; level += 0x24) {
+        NwPresenceSnap off[] = { at(level), at(level), at(level), at(level), at(level), at(level), at(level) };
+        off[0].valid = false;
+        off[1].demo = true;
+        off[2].loading = true;
+        off[3].minigame = true;
+        off[4].cutmovie = 0;
+        off[5].cutmovie = 3;
+        off[6].game_mode = 1;
+        for (size_t i = 0; i < SDL_arraysize(off); i++) {
+            CHECK(nw_lowerscreen_kind(&off[i]) == NW_LOWER_DARK);
+        }
+    }
+}
+
+static NwLower lower_now(void)
+{
+    NwLower l;
+    nw_presence_swap();
+    nw_lowerscreen_read(&l);
+    return l;
+}
+
+static void lower_screen_room(void)
+{
+    NwProgress p;
+    play(0x25);
+    memcpy(Game.name, "  AB    ", sizeof(Game.name));
+    for (size_t i = 0; i < SDL_arraysize(Game.level); i++) {
+        Game.level[i].flags = (u16)made_up();
+    }
+    Game.gembits = 0x15;
+    nw_menusave_progress(&p, 0x25);
+    const NwLower l = lower_now();
+    CHECK(l.kind == NW_LOWER_ROOM && strcmp(l.title, "AB") == 0 && strcmp(p.name, "AB") == 0);
+    CHECK(l.percent.won == p.percent.won && l.crystals.won == p.crystals.won && l.relics.won == p.relics.won);
+    CHECK(l.crate_gems.won == p.crate_gems.won && l.clear_gems.won == p.clear_gems.won && l.grades == p.grades);
+    CHECK(l.percent.all == 106 && l.crystals.all == 25 && l.relics.all == 30 && l.crate_gems.all == 30);
+    for (int g = 0; g < NW_LEVEL_GEM_COUNT; g++) {
+        CHECK(l.gem[g] == p.gem[g]);
+    }
+    for (int i = 0; i < p.grades; i++) {
+        CHECK(l.grade_won[i] == p.grade[i].won && l.grade_object[i] == p.grade[i].object);
+    }
+    CHECK(strcmp(l.crystals_word, tCRYSTALS[0]) == 0 && strcmp(l.relics_word, tRELICS[0]) == 0);
+    memcpy(Game.name, "        ", sizeof(Game.name));
+    CHECK(lower_now().kind == NW_LOWER_ROOM && !lower_now().title[0]);
+    Game.language = 1;
+    CHECK(lower_now().language == 1 && strcmp(lower_now().crystals_word, tCRYSTALS[1]) == 0);
+}
+
+static void lower_screen_level(void)
+{
+    play(14);
+    NwLower l = lower_now();
+    CHECK(l.kind == NW_LOWER_LEVEL && strcmp(l.title, LevelName[14][0]) == 0 && l.counted && !l.coco);
+    CHECK(l.crates.won == 12 && l.crates.all == 80 && l.lives == 5);
+    Bonus = 2;
+    l = lower_now();
+    CHECK(l.kind == NW_LOWER_LEVEL && l.crates.won == 3 && l.crates.all == 21 && l.lives == 7);
+    Bonus = 1;
+    CHECK(lower_now().crates.won == 12 && lower_now().lives == 5);
+    Bonus = 0;
+    TimeTrial = 1;
+    l = lower_now();
+    CHECK(l.kind == NW_LOWER_LEVEL && !l.counted && l.crates.won == 0 && l.crates.all == 0 && l.lives == 5);
+    TimeTrial = 0;
+    LData[14].flags = 2;
+    l = lower_now();
+    CHECK(l.kind == NW_LOWER_LEVEL && !l.counted && l.crates.all == 0 && l.lives == 5);
+    LData[14].flags = 0;
+    LData[14].character = 1;
+    CHECK(lower_now().coco && lower_now().counted);
+    LData[14].character = 0;
+    Paused = 1;
+    CHECK(lower_now().kind == NW_LOWER_LEVEL && lower_now().crates.won == 12);
+    Paused = 0;
+}
+
+static void lower_screen_dark(void)
+{
+    play(14);
+    Demo = 1;
+    CHECK(lower_now().kind == NW_LOWER_DARK);
+    Demo = 0;
+    cutmovie = 3;
+    CHECK(lower_now().kind == NW_LOWER_DARK);
+    cutmovie = -1;
+    bgload_complete = 0;
+    CHECK(lower_now().kind == NW_LOWER_DARK);
+    bgload_complete = 1;
+    CHECK(lower_now().kind == NW_LOWER_LEVEL);
+    for (Level = 35; Level < 44; Level++) {
+        CHECK(lower_now().kind == (Level == 0x25 ? NW_LOWER_ROOM : NW_LOWER_DARK));
+    }
+}
+
+typedef struct LowerShown {
+    SDL_AtomicInt count;
+    uint8_t corner[4];
+} LowerShown;
+
+static void lower_shown(void *user, const NwSoftImage *picture)
+{
+    LowerShown *s = user;
+    memcpy(s->corner, picture->rgba, 4);
+    SDL_AddAtomicInt(&s->count, 1);
+}
+
+static struct nugscn_s *lower_crate(void)
+{
+    static uint32_t tri[3] = { 0, 1, 2 };
+    static NwVifVertex v[3] = { { .pos = { 0.0f } }, { .pos = { 1.0f } }, { .pos = { 0.0f, 1.0f } } };
+    static NwGpuMesh mesh = { .mesh = { .verts = v, .tris = tri, .nverts = 3, .ntris = 1 } };
+    static struct numtl_s mtl;
+    static struct nugeom_s geom = { .mtl = &mtl, .dmastream = &mesh };
+    static struct nugobj_s gobj = { .geom = &geom }, *gobjs = &gobj;
+    static struct nuinstance_s instance;
+    static struct nuspecial_s special = { .instance = &instance };
+    static struct nugscn_s scene = { .numgobj = 1, .gobjs = &gobjs, .numspecial = 1, .specials = &special };
+    special.name = crate_list[5].name;
+    return &scene;
+}
+
+static uint32_t lower_corner(LowerShown *s, int count)
+{
+    for (int k = 0; k < 500 && SDL_GetAtomicInt(&s->count) < count; k++) {
+        SDL_Delay(10);
+    }
+    CHECK(SDL_GetAtomicInt(&s->count) == count);
+    return (uint32_t)s->corner[0] << 24 | (uint32_t)s->corner[1] << 16 | (uint32_t)s->corner[2] << 8 | s->corner[3];
+}
+
+static void lower_screen_pictures(void)
+{
+    LowerShown s;
+    play(14);
+    const struct game_s game = Game;
+    const struct creature_s crash = Character[0];
+    const s32 seed = qseed;
+    tbInit();
+    ps2video_novsync = fadeval = 1;
+    SDL_zero(s);
+    crate_scene = lower_crate();
+    MiniGameReset();
+    InitObjectTable();
+    CHECK(!nw_lowerview_has_model(NW_MODEL_CRATE));
+    nw_lowerview_start(lower_shown, &s);
+    nw_lowerview_size(62, 54);
+    NuPs2ScreenSwap(1);
+    CHECK(!nw_lowerview_has_model(NW_MODEL_CRATE));
+    ResetPanelDebris();
+    cutmovie = 0;
+    NuPs2ScreenSwap(1);
+    CHECK(!nw_lowerview_has_model(NW_MODEL_CRATE));
+    cutmovie = -1;
+    NuPs2ScreenSwap(1);
+    CHECK(nw_lowerview_has_model(NW_MODEL_CRATE));
+    CHECK(lower_corner(&s, 1) == 0x000000FFu);
+    nw_lowerview_lettered();
+    NuPs2ScreenSwap(1);
+    CHECK(lower_corner(&s, 2) == 0x070B18FFu);
+    Demo = 1;
+    NuPs2ScreenSwap(1);
+    CHECK(lower_corner(&s, 3) == 0x000000FFu);
+    Demo = 0;
+    NuPs2ScreenSwap(1);
+    CHECK(lower_corner(&s, 4) == 0x070B18FFu);
+    nw_profile.loading_minigame = true;
+    MiniGameReset();
+    nw_profile.loading_minigame = false;
+    Level = 8;
+    NuPs2ScreenSwap(1);
+    CHECK(lower_corner(&s, 5) == 0x000000FFu);
+    NuPs2ScreenSwap(1);
+    nw_lowerview_stop();
+    CHECK(SDL_GetAtomicInt(&s.count) == 5);
+    Level = 14;
+    nw_lowerview_size(62, 54);
+    InitObjectTable();
+    CHECK(nw_lowerview_has_model(NW_MODEL_CRATE));
+    crate_scene = NULL;
+    nw_lowerview_stop();
+    ps2video_novsync = fadeval = 0;
+    CHECK(memcmp(&game, &Game, sizeof(game)) == 0 && memcmp(&crash, &Character[0], sizeof(crash)) == 0);
+    CHECK(qseed == seed && plr_crates.count == 12 && plr_lives.count == 5);
+}
+
+static void lower_screen(void)
+{
+    const struct game_s was = Game;
+    const struct ldata_s ldata = LData[14];
+    char *name = LevelName[14][0], *words[2][2];
+    for (int k = 0; k < 2; k++) {
+        words[k][0] = tCRYSTALS[k];
+        words[k][1] = tRELICS[k];
+    }
+    LevelName[14][0] = "GOLD RUSH";
+    tCRYSTALS[0] = "CRYSTALS";
+    tCRYSTALS[1] = "CRISTAUX";
+    tRELICS[0] = tRELICS[1] = "RELICS";
+    LData[14].flags = 0;
+    LData[14].character = 0;
+    bgload_complete = 1;
+    plr_crates.count = 12;
+    plr_lives.count = 5;
+    DESTRUCTIBLECRATECOUNT = 80;
+    DESTRUCTIBLEBONUSCRATECOUNT = 21;
+    bonus_crates_destroyed = 3;
+    bonus_lives = 7;
+    lower_screen_kinds();
+    lower_screen_room();
+    lower_screen_level();
+    lower_screen_dark();
+    lower_screen_pictures();
+    for (int k = 0; k < 2; k++) {
+        tCRYSTALS[k] = words[k][0];
+        tRELICS[k] = words[k][1];
+    }
+    LevelName[14][0] = name;
+    LData[14] = ldata;
+    plr_crates.count = plr_lives.count = 0;
+    DESTRUCTIBLECRATECOUNT = DESTRUCTIBLEBONUSCRATECOUNT = bonus_crates_destroyed = bonus_lives = 0;
+    bgload_complete = 0;
+    Level = 1;
     Game = was;
 }
 
@@ -1599,7 +1942,9 @@ int main(int argc, char **argv)
     picture_keeps_its_shape();
     native_actions();
     native_from_outside();
+    native_pauses_by_itself();
     native_disturbed();
+    update_from_title();
     progress();
     locks();
     what_a_level_has();
@@ -1610,6 +1955,7 @@ int main(int argc, char **argv)
         play_a_level(argv[1]);
         pictures(argv[1]);
     }
+    lower_screen();
     SDL_Quit();
     return failures ? 1 : 0;
 }

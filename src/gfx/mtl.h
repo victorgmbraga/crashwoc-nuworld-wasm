@@ -39,12 +39,15 @@ typedef struct NwMtlBlend {
 typedef struct NwMtlPass {
     bool failed; /* keeps the pixels that fail the test, not the ones that pass */
     bool rgb, alpha, z;
+    bool all; /* takes every pixel, untested */
 } NwMtlPass;
 
 /* k, l: numtl_s.K and L; levels: the mip levels of the material's texture (0 untextured). */
 NwMtlState nw_mtl_state(const uint32_t attrib[2], int16_t k, uint8_t l, uint32_t levels);
 /* The passes the alpha test needs: the passing pixels, then (unless AFAIL is KEEP) what AFAIL writes of the rest. */
 uint32_t nw_mtl_passes(const NwMtlState *s, NwMtlPass pass[2]);
+/* The n passes without those that draw nothing or the same; alphas lo to hi; keeps: the frame has an alpha. */
+uint32_t nw_mtl_trim(const NwMtlState *s, NwMtlPass pass[2], uint32_t n, int lo, int hi, bool keeps);
 /* false for an ALPHA whose C is FIX or whose factors have no GL blend. */
 bool nw_mtl_blend(uint8_t alpha, NwMtlBlend *b);
 

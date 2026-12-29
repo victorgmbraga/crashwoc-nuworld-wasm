@@ -69,6 +69,14 @@ bool nw_display_set_mode(SDL_Window *window, NwWindowMode mode, NwResolution res
     return true;
 }
 
+NwWindowMode nw_display_toggled(NwWindowMode mode, bool full)
+{
+    if (mode == NW_WINDOW_FULLSCREEN) {
+        return mode;
+    }
+    return full ? NW_WINDOW_BORDERLESS : NW_WINDOW_WINDOWED;
+}
+
 int nw_display_sizes(SDL_Window *window, NwWindowMode mode, NwResolution *sizes, int max)
 {
     SDL_DisplayID display = SDL_GetDisplayForWindow(window);

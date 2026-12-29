@@ -14,6 +14,7 @@
 #define NW_UPDATER_SUMS "SHA256SUMS"
 #define NW_UPDATER_SIGNATURE "SHA256SUMS.sig"
 #define NW_UPDATER_NEW "new"
+#define NW_UPDATER_BEFORE "old"
 
 struct NwUpdater {
     NwUpdaterConfig config;
@@ -65,9 +66,24 @@ static bool nw_updater_fetch(NwUpdater *u, const char *stage, const char *name, 
     return true;
 }
 
+static bool nw_updater_replace(const char *stage, const char *fresh, const char *install, char **replaced)
+{
+    if (!nw_update_is_app(install)) {
+        return nw_updater_swap(fresh, install, replaced);
+    }
+    char *app = NULL, *before = NULL;
+    bool ok = SDL_asprintf(&app, "%s" NW_UPDATER_APP, fresh) >= 0 &&
+              SDL_asprintf(&before, "%s" NW_UPDATER_BEFORE, stage) >= 0 &&
+              nw_updater_swap_app(app, install, before) && (*replaced = SDL_strdup("")) != NULL;
+    SDL_free(app);
+    SDL_free(before);
+    return ok;
+}
+
 static bool nw_updater_install(NwUpdater *u, const char *stage)
 {
     const NwUpdaterConfig *c = &u->config;
+    const char *game = nw_update_is_app(c->install) ? NW_UPDATER_APP "/" NW_UPDATER_APP_PROGRAM : NW_UPDATER_PROGRAM;
     const char *to = c->to + (*c->to == 'v');
     char name[96], want[NW_SHA256_HEX], got[NW_SHA256_HEX];
     char *sums_path = NULL, *signature_path = NULL, *archive_path = NULL, *fresh = NULL, *program = NULL;
@@ -94,14 +110,14 @@ static bool nw_updater_install(NwUpdater *u, const char *stage)
     if (ok) {
         SDL_SetAtomicInt(&u->state, NW_UPDATER_INSTALLING);
         ok = SDL_asprintf(&fresh, "%s" NW_UPDATER_NEW "/", stage) >= 0 &&
-             SDL_asprintf(&program, "%s" NW_UPDATER_PROGRAM, fresh) >= 0 && SDL_CreateDirectory(fresh) &&
+             SDL_asprintf(&program, "%s%s", fresh, game) >= 0 && SDL_CreateDirectory(fresh) &&
              (archive = SDL_LoadFile(archive_path, &archive_size)) != NULL &&
              nw_archive_unpack(archive, archive_size, fresh);
     }
     if (ok && !SDL_GetPathInfo(program, NULL)) {
-        ok = SDL_SetError("the update holds no " NW_UPDATER_PROGRAM);
+        ok = SDL_SetError("the update holds no %s", game);
     }
-    ok = ok && nw_updater_swap(fresh, c->install, &replaced);
+    ok = ok && nw_updater_replace(stage, fresh, c->install, &replaced);
     if (ok && SDL_asprintf(&journal, "from %s\n%s", c->from, replaced) >= 0 &&
         SDL_asprintf(&journal_path, "%s" NW_UPDATE_JOURNAL, stage) >= 0) {
         SDL_SaveFile(journal_path, journal, SDL_strlen(journal));
@@ -142,21 +158,24 @@ static bool nw_updater_work(NwUpdater *u)
     if (SDL_GetAtomicInt(&u->cancel)) {
         return SDL_SetError("cancelled");
     }
-    bool ok = SDL_asprintf(&program, "%s" NW_UPDATER_PROGRAM, c->install) >= 0 &&
-              SDL_asprintf(&stage_dir, "%s" NW_UPDATE_STAGE, c->install) >= 0 &&
+    const char *game = nw_update_is_app(c->install) ? NW_UPDATER_APP_PROGRAM : NW_UPDATER_PROGRAM;
+    bool ok = SDL_asprintf(&program, "%s%s", c->install, game) >= 0 &&
+              (stage_dir = nw_update_stage(c->install)) != NULL &&
               SDL_asprintf(&stage, "%s/", stage_dir) >= 0;
     if (ok && !SDL_GetPathInfo(program, NULL)) {
-        ok = SDL_SetError("there is no " NW_UPDATER_PROGRAM " in %s", c->install);
+        ok = SDL_SetError("there is no %s in %s", game, c->install);
     }
     if (ok && !(nw_paths_remove_tree(stage_dir) && SDL_CreateDirectory(stage_dir))) {
         char *why = SDL_strdup(SDL_GetError());
-        ok = SDL_SetError("cannot write to %s: %s", c->install, why ? why : "");
+        ok = SDL_SetError("cannot write to %s: %s", stage_dir, why ? why : "");
         SDL_free(why);
     } else if (ok) {
         ok = nw_updater_install(u, stage);
         if (!ok) {
             char *why = SDL_strdup(SDL_GetError());
-            nw_paths_remove_tree(stage_dir);
+            if (SDL_GetPathInfo(c->install, NULL)) { /* else it holds the old app */
+                nw_paths_remove_tree(stage_dir);
+            }
             SDL_SetError("%s", why ? why : "the update failed");
             SDL_free(why);
         }

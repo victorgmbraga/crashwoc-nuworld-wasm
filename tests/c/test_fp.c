@@ -28,6 +28,7 @@ float nw_ee_fdiv(float a, float b);
 int nw_ee_s32(float x);
 float nw_ee_hermite(float at, float t0, float t1, float dtime, float v0, float v1, float s0, float s1);
 double nw_host_atof(const char *s);
+float nw_host_powf(float x, float y);
 
 NW_FPOP(nw_fp_sd_add, nw_fpops_f64, nw_sd_add(x, y))
 NW_FPOP(nw_fp_sd_sub, nw_fpops_f64, nw_sd_sub(x, y))
@@ -295,6 +296,28 @@ static int nw_fp_atof(void)
     return !nw_fp_report("atof", h, 0x633cb462);
 }
 
+/* src/gameplay/jetpack.c's calls with the profiles' own settings. */
+static int nw_fp_powf(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t x, y, want;
+    } calls[] = {
+        { "powf accel 50 Hz", 0x3f7ae147, 0x40000000, 0x3f75dcc5 },
+        { "powf accel 60 Hz", 0x3f7bbbbb, 0x40000000, 0x3f7789aa },
+        { "powf stop 50 Hz", 0x3f7e4b87, 0x40c00000, 0x3f75f062 },
+        { "powf stop 60 Hz", 0x3f7e9446, 0x40c00000, 0x3f7797b3 },
+        { "powf turn 50 Hz", 0x3f700000, 0x40649249, 0x3f4b4ccd },
+        { "powf turn 60 Hz", 0x3f700000, 0x40555555, 0x3f4e72b7 },
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        float r = nw_host_powf(nw_fp_float(calls[i].x), nw_fp_float(calls[i].y));
+        failures += !nw_fp_report(calls[i].name, nw_fpops_f32(r), calls[i].want);
+    }
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
     const char *which = argc > 1 ? argv[1] : "";
@@ -306,8 +329,10 @@ int main(int argc, char **argv)
                    nw_fp_run(nw_fp_dense, sizeof(nw_fp_dense) / sizeof(nw_fp_dense[0]), true);
     } else if (strcmp(which, "atof") == 0) {
         failures = nw_fp_atof();
+    } else if (strcmp(which, "powf") == 0) {
+        failures = nw_fp_powf();
     } else {
-        fputs("test_fp game|helpers|atof\n", stderr);
+        fputs("test_fp game|helpers|atof|powf\n", stderr);
         return 2;
     }
     return failures ? 1 : 0;

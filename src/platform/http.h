@@ -1,4 +1,4 @@
-/* WinHTTP on Windows, elsewhere the system's libcurl, loaded at run time so the game starts without it. */
+/* WinHTTP on Windows, Java on Android, else the system's libcurl, loaded at run time so the game starts without it. */
 #ifndef NUWORLD_PLATFORM_HTTP_H
 #define NUWORLD_PLATFORM_HTTP_H
 

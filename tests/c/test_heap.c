@@ -149,7 +149,7 @@ int main(void)
     CHECK((uintptr_t)small >> 32 && (uintptr_t)large >> 32 && (uintptr_t)sdl >> 32 && (uintptr_t)heap >> 32);
 #ifdef _WIN32
     CHECK(VirtualAlloc((void *)0x10000000, 0x10000, MEM_RESERVE, PAGE_NOACCESS) == NULL);
-#else
+#elif !defined(__APPLE__)
     CHECK(mmap((void *)0x10000000, 0x10000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) ==
           MAP_FAILED);
 #endif

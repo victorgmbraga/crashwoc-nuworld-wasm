@@ -10,6 +10,11 @@
 
 #define NW_PROFILES_MAX 128
 #define NW_PROFILES_FILE_MAX (256 * 1024)
+#ifdef SDL_PLATFORM_ANDROID
+#define NW_PROFILES_DESKTOP false
+#else
+#define NW_PROFILES_DESKTOP true
+#endif
 #define NW_PROFILES_RESCAN_MS 2000
 
 typedef enum NwProfilesAsk {
@@ -68,9 +73,17 @@ static char *nw_profiles_dir(bool create)
     return nw_profiles.root ? nw_paths_dir(nw_profiles.root, NW_PATHS_PROFILES, create) : NULL;
 }
 
+static bool nw_profiles_uri(const char *path)
+{
+    return SDL_strncmp(path, "content://", 10) == 0;
+}
+
 static const char *nw_profiles_base(const char *path)
 {
     const char *base = path;
+    if (nw_profiles_uri(path)) {
+        return "the chosen file";
+    }
     for (const char *c = path; *c; c++) {
         if (*c == '/' || *c == '\\') {
             base = c + 1;
@@ -89,19 +102,29 @@ static void nw_profiles_stem(const char *path, char *name, size_t size)
     nw_settings_profile_name(name);
 }
 
-static unsigned nw_profiles_load(const char *path, NwMovement *m, char *name, size_t size)
+static char *nw_profiles_read(const char *path, size_t *len)
 {
     SDL_PathInfo info;
-    size_t len = 0;
-    char *text = NULL;
-    name[0] = '\0';
-    if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE && info.size <= NW_PROFILES_FILE_MAX) {
-        text = SDL_LoadFile(path, &len);
+    if (!nw_profiles_uri(path) && (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)) {
+        return NULL;
     }
+    SDL_IOStream *io = SDL_IOFromFile(path, "rb");
+    if (io && SDL_GetIOSize(io) > NW_PROFILES_FILE_MAX) {
+        SDL_CloseIO(io);
+        return NULL;
+    }
+    return io ? SDL_LoadFile_IO(io, len, true) : NULL;
+}
+
+static unsigned nw_profiles_load(const char *path, NwMovement *m, char *name, size_t size)
+{
+    size_t len = 0;
+    char *text = nw_profiles_read(path, &len);
+    name[0] = '\0';
     *m = (NwMovement)NW_MOVEMENT_NHANCED;
     unsigned parts = text ? nw_settings_profile_read(text, len, m, name, size) : 0;
     SDL_free(text);
-    if (parts && !name[0]) {
+    if (parts && !name[0] && !nw_profiles_uri(path)) {
         nw_profiles_stem(path, name, size);
     }
     return parts;
@@ -384,14 +407,14 @@ bool nw_profiles_copy(unsigned parts)
 static void nw_profiles_export(const char *path)
 {
     const NwProfileFile *f = nw_profiles_find(nw_profiles.export_name);
-    size_t n = SDL_strlen(path), size = 0;
+    size_t size = 0;
     char *full = NULL, *text = NULL;
     if (!f) {
         SDL_snprintf(nw_profiles.notice, sizeof(nw_profiles.notice), "%s is no longer saved.",
                      nw_profiles.export_name);
         return;
     }
-    if (n >= 5 && SDL_strcasecmp(path + n - 5, ".toml") == 0) {
+    if (nw_profiles_uri(path) || nw_profiles_toml(path)) {
         full = SDL_strdup(path);
     } else if (SDL_asprintf(&full, "%s.toml", path) < 0) {
         full = NULL;
@@ -532,11 +555,13 @@ static void nw_profiles_draw(void *user)
     if (nw_debug_button("Paste")) {
         nw_profiles_paste(NW_PROFILES_IMPORT);
     }
-    nw_debug_same_line(0.0f);
-    if (nw_debug_button("Open folder")) {
-        nw_profiles_folder();
+    if (NW_PROFILES_DESKTOP) {
+        nw_debug_same_line(0.0f);
+        if (nw_debug_button("Open folder")) {
+            nw_profiles_folder();
+        }
+        nw_debug_text("Or drop a profile file onto the window. Ctrl+V in game applies a copied profile.");
     }
-    nw_debug_text("Or drop a profile file onto the window. Ctrl+V in game applies a copied profile.");
 
     nw_debug_heading("Copy to clipboard");
     if (nw_debug_button("All")) {

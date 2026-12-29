@@ -11,6 +11,9 @@
 extern "C" {
 #endif
 
+#define NW_UPDATER_APP "NuWorld.app"
+#define NW_UPDATER_APP_PROGRAM "Contents/MacOS/NuWorld"
+
 #ifdef _WIN32
 #define NW_UPDATER_PROGRAM "NuWorld.exe"
 #ifdef __aarch64__
@@ -18,6 +21,9 @@ extern "C" {
 #else
 #define NW_UPDATER_ARCHIVE "windows-x64.zip"
 #endif
+#elif defined(__APPLE__)
+#define NW_UPDATER_PROGRAM NW_UPDATER_APP_PROGRAM
+#define NW_UPDATER_ARCHIVE "macos-arm64.zip"
 #else
 #define NW_UPDATER_PROGRAM "NuWorld"
 #ifdef __aarch64__

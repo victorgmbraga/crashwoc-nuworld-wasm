@@ -6,6 +6,7 @@
 
 #include "game/gametypes.h"
 #include "platform/paths.h"
+#include "port/level.h"
 #include "port/names.h"
 #include "port/saves.h"
 #include "port/autosave.h"
@@ -13,6 +14,8 @@
 #include "port/nameentry.h"
 #include "port/savemenu.h"
 #include "save/saveworker.h"
+#include "shim/shim.h"
+#include "vfs/vfs.h"
 #include "nups2/ps2ctl.h"
 #include "save/ps2card.h"
 
@@ -26,6 +29,7 @@ extern struct cursor_s Cursor;
 extern struct panelcount_s plr_lives, plr_wumpas;
 extern s32 Level, Hub, Demo, GameMode, editor_active, cutmovie, new_level, new_mode;
 extern u16 new_lev_flags;
+extern volatile s32 bgload_complete;
 extern s32 fadeval, Paused, stick_bits, stick_bits_db, ForceRestart, i_nameinput;
 void ProcMenu(struct cursor_s *cursor, struct nupad_s *pad);
 void GetMenuInfo(struct cursor_s *cursor);
@@ -461,6 +465,82 @@ static void test_autosaves(void)
     nw_saves_init(NULL);
 }
 
+static int kept_file(void)
+{
+    nw_autosave_finish();
+    nw_autosave_poll();
+    return nw_autosave_file();
+}
+
+static void test_resume(void)
+{
+    static const char mine[] = "00000000000000000000000000000abc", other[] = "00000000000000000000000000000def";
+    const int autosave = NW_SAVE_GAMES + 9;
+    nw_saves_init(NULL);
+    fresh();
+    nw_saves_init(dir);
+    play();
+    nw_autosave_leave();
+    CHECK(kept_file() == NW_AUTOSAVE_FILE_NONE);
+    const NwSaveRegistry *reg = nw_saves_levels();
+    const struct {
+        int slot;
+        const char *campaign;
+        int revision, lives;
+    } saves[] = { { 6, mine, 3, 10 }, { autosave, mine, 5, 20 }, { 1, other, 9, 30 }, { 2, "", 0, 40 } };
+    for (size_t i = 0; i < SDL_arraysize(saves); i++) {
+        NwSaveMeta meta = { .revision = saves[i].revision, .autosave = saves[i].campaign == mine };
+        SDL_strlcpy(meta.campaign, saves[i].campaign, sizeof(meta.campaign));
+        Game.lives = (u8)saves[i].lives;
+        CHECK(nw_save_store_meta(dir, saves[i].slot, reg, (const uint8_t *)&Game, NULL, NULL, &meta));
+    }
+    Game.lives = 1;
+    CHECK(!nw_saves_resume(NW_AUTOSAVE_FILE_NONE) && !nw_saves_resume(NW_SAVE_TOTAL) && !nw_saves_resume(50) &&
+          Game.lives == 1);
+    for (size_t i = 0; i < SDL_arraysize(saves); i++) {
+        CHECK(nw_saves_resume(saves[i].slot) && Game.lives == saves[i].lives && game->lives == saves[i].lives);
+        CHECK(nw_saves_automatic() == (saves[i].slot >= NW_SAVE_GAMES));
+        plr_lives.count = saves[i].lives;
+        CHECK(kept_file() == saves[i].slot && nw_autosave_rollback() == (saves[i].slot == 6));
+    }
+
+    plr_lives.count = 41;
+    nw_autosave_checkpoint(false);
+    CHECK(kept_file() == 2);
+    SaveSlot[1][1] = Game;
+    write_save(&SaveSlot[1][1]);
+    CHECK(nw_saves_ok() && kept_file() == 3);
+    CHECK(nw_autosave_set(true) && kept_file() == NW_SAVE_GAMES && there("autosave001.toml"));
+    delete_save(&SaveSlot[1][1]);
+    CHECK(nw_saves_ok() && kept_file() == NW_SAVE_GAMES);
+    nw_autosave_new(false);
+    CHECK(kept_file() == NW_AUTOSAVE_FILE_NONE);
+
+    static const NwVfs vfs = { .manifest = &nw_disc_manifest };
+    nw_shim_file_init(&vfs);
+    nw_autosave_leave();
+    Game.lives = 1;
+    Level = 0x23;
+    cutmovie = 0;
+    bgload_complete = 1;
+    nw_level_resume(autosave);
+    CHECK(kept_file() == autosave);
+    nw_level_poll();
+    CHECK(Level == 0x23 && Game.lives == 1);
+    nw_level_poll();
+    CHECK(Level == 0x25 && new_level == 0x25 && Game.lives == 20 && plr_lives.count == 20);
+    play();
+    Level = 0x23;
+    cutmovie = 0;
+    nw_level_resume(50);
+    nw_level_poll();
+    nw_level_poll();
+    CHECK(Level == 0x23 && new_level == -1 && Game.lives == 4 && nw_level_resuming() < 0);
+    nw_autosave_leave();
+    nw_autosave_finish();
+    nw_saves_autos(false);
+}
+
 typedef struct SlowDisk {
     SDL_Semaphore *entered, *release;
     SDL_AtomicInt released;
@@ -629,8 +709,10 @@ int main(int argc, char *argv[])
     if (argc == 3) {
         code = test_ps2();
     } else {
+        CHECK(nw_autosave_file() == NW_AUTOSAVE_FILE_UNKNOWN);
         test_menus();
         test_autosaves();
+        test_resume();
         test_nonblocking_saves();
         test_import();
         /* what tests/save_toml.py reads with Python's tomllib */

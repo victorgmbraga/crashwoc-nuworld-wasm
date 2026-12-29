@@ -49,6 +49,8 @@ static const NwChoice nw_row_prompts[] = { { NW_PROMPTS_AUTO, "Auto", NW_VALUE_A
                                            { .value = NW_PROMPTS_NINTENDO, .name = "Nintendo" },
                                            { .value = NW_PROMPTS_DECK, .name = "Steam Deck" },
                                            { NW_PROMPTS_KEYBOARD, "Keyboard", NW_VALUE_KEYBOARD } };
+static const NwChoice nw_row_touch_moves[] = { { 0, "Stick", NW_VALUE_STICK }, { 1, "D-pad", NW_VALUE_D_PAD } };
+static const NwChoice nw_row_touch_shoulders[] = { { 0, "Hold", NW_VALUE_HOLD }, { 1, "Toggle", NW_VALUE_TOGGLE } };
 static const NwChoice nw_row_profiles[] = { { NW_MOVEMENT_PROFILE_RETAIL, "Retail", NW_VALUE_RETAIL },
                                             { .value = NW_MOVEMENT_PROFILE_NHANCED, .name = "N. Hanced" },
                                             { NW_MOVEMENT_PROFILE_CUSTOM, "Custom", NW_VALUE_CUSTOM } };
@@ -111,11 +113,20 @@ bool nw_row_open(const NwRow *r, const NwMenuView *v, bool counted)
          r->id == NW_ROW_GRAPHICS_CARD || r->id == NW_ROW_DISCORD || r->id == NW_ROW_UPDATES)) {
         return false;
     }
+    if (v->f.android && (r->id == NW_ROW_WINDOW || r->id == NW_ROW_RESOLUTION || r->id == NW_ROW_VSYNC ||
+                         r->id == NW_ROW_GRAPHICS_CARD || r->id == NW_ROW_DISCORD)) {
+        return false;
+    }
     switch (r->id) {
     case NW_ROW_RESOLUTION: return v->s.window != NW_WINDOW_BORDERLESS;
     case NW_ROW_GRAPHICS_CARD: return v->f.can_pick_card;
+    case NW_ROW_UPDATES: return v->f.play && !v->f.launcher;
     case NW_ROW_LANGUAGE: return v->save.can_language;
     case NW_ROW_AUTOSAVE: return v->save.can_autosave;
+    case NW_ROW_TOUCH_SIZE:
+    case NW_ROW_TOUCH_OPACITY:
+    case NW_ROW_TOUCH_MOVEMENT:
+    case NW_ROW_TOUCH_SHOULDERS: return v->f.android;
     default: return r->shown != NW_MENU_PLAY || v->f.play;
     }
 }

@@ -1,5 +1,5 @@
 /* Reserves every free page below 4 GB before main, so a pointer kept in 32 bits cannot work by chance. */
-#ifdef NW_HIGH_HEAP
+#if defined(NW_HIGH_HEAP) && !defined(__APPLE__) /* macOS: __PAGEZERO */
 #ifndef _WIN32
 #define _GNU_SOURCE /* MAP_FIXED_NOREPLACE */
 #endif

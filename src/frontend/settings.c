@@ -37,6 +37,26 @@ typedef struct NwSettingKey {
 /* Raised when a default changes for files that already hold the old value; nw_settings_load moves them over. */
 #define NW_SETTINGS_VERSION 2
 
+#ifdef SDL_PLATFORM_ANDROID
+#define NW_SETTINGS_WINDOW NW_WINDOW_BORDERLESS
+#define NW_SETTINGS_FPS 60
+#define NW_SETTINGS_DISCORD false
+#else
+#define NW_SETTINGS_WINDOW NW_WINDOW_WINDOWED
+#define NW_SETTINGS_FPS 0
+#define NW_SETTINGS_DISCORD true
+#endif
+
+static bool nw_settings_place_parse(const char *text, void *field)
+{
+    return nw_touch_place_parse(text, field);
+}
+
+static const char *nw_settings_place_format(const void *field, char *buf, int size)
+{
+    return nw_touch_place_format(field, buf, size);
+}
+
 #define NW_FIELD(f) .offset = offsetof(NwSettings, f), .size = sizeof(((NwSettings *)0)->f)
 
 static size_t nw_settings_header(const NwSettingKey *k, const char *header[3])
@@ -286,6 +306,10 @@ _Static_assert(sizeof(NwWindowMode) == sizeof(int) && sizeof(NwVsync) == sizeof(
     { NW_JETPACK_KEY(f), .kind = NW_SETTING_INT, .lo = lo_, .hi = hi_, .help = #lo_ "-" #hi_ ", " text },
 #define NW_TT_KEY(f) .table = "game", .sub = "movement", .sub2 = "time_trial", .name = #f, NW_FIELD(movement.time_trial.f)
 #define NW_TT_SWITCH_KEY(f, label, on, text) { NW_TT_KEY(f), .kind = NW_SETTING_BOOL, .help = "true: " text },
+#define NW_SETTING_PLACE(key, part) \
+    { .table = "touch", .name = key, .kind = NW_SETTING_TEXT, .offset = offsetof(NwSettings, touch.place[part]), \
+      .size = sizeof(NwTouchPlace), .parse = nw_settings_place_parse, .format = nw_settings_place_format, \
+      .hidden = true }
 
 static const NwSettingKey nw_settings_keys[] = {
     { .table = "video", .name = "window", .kind = NW_SETTING_ENUM, NW_FIELD(window), .hi = NW_WINDOW_MODES,
@@ -301,7 +325,8 @@ static const NwSettingKey nw_settings_keys[] = {
     { .table = "video", .name = "interpolation", .kind = NW_SETTING_BOOL, NW_FIELD(interpolation),
       .help = "true: blends frames between game frames, one game frame of delay; false: PS2" },
     { .table = "video", .name = "scale", .kind = NW_SETTING_INT, NW_FIELD(scale), .lo = 0, .hi = NW_BACKEND_SCALE_MAX,
-      .zero = "auto", .help = "internal resolution: auto (screen or higher) or 1-8x PS2" },
+      .zero = "auto",
+      .help = "internal resolution: auto (screen or higher, on macOS at most 4x, on Android 3x) or 1-8x PS2" },
     { .table = "video", .name = "msaa", .kind = NW_SETTING_INT, NW_FIELD(msaa), .lo = 0, .hi = 16,
       .help = "multisampling: 0 (off), 2, 4 or 8, capped by the GPU" },
     { .table = "video", .name = "filter", .kind = NW_SETTING_ENUM, NW_FIELD(filter), .hi = NW_FILTERS,
@@ -363,6 +388,8 @@ static const NwSettingKey nw_settings_keys[] = {
               "left out of the crate count" },
     { .table = "game", .name = "holiday", .kind = NW_SETTING_BOOL, NW_FIELD(holiday),
       .help = "true: seasonal Warp Room decorations (Christmas: 1-31 December)" },
+    { .table = "game", .name = "laser_gates", .kind = NW_SETTING_BOOL, NW_FIELD(laser_gates),
+      .help = "true: lightning in front of the Warp Room's locked rooms; false: PS2" },
     { .table = "game", .name = "native_menus", .kind = NW_SETTING_BOOL, NW_FIELD(native_menus),
       .help = "true: NuWorld's own pause menu, options and level select; false: PS2" },
     { .table = "game", .sub = "movement", .name = "monkey_bar_speed", .kind = NW_SETTING_INT,
@@ -415,6 +442,23 @@ static const NwSettingKey nw_settings_keys[] = {
       .hi = NW_CONTROL_TARGETS, .source = nw_controls_key_source, .source_name = nw_controls_key_name,
       .help = "keys (\"Space\", \"Left Shift\", \"E\", ...), also left_stick_up, left_stick_down, "
               "left_stick_left, left_stick_right and right_stick_*; [] none" },
+    { .table = "touch", .name = "size", .kind = NW_SETTING_INT, NW_FIELD(touch.size),
+      .lo = NW_TOUCH_SMALLEST, .hi = NW_TOUCH_LARGEST,
+      .help = "60-150, size of the touch buttons % (Android)" },
+    { .table = "touch", .name = "opacity", .kind = NW_SETTING_INT, NW_FIELD(touch.opacity), .lo = 10, .hi = 100,
+      .help = "10-100, opacity of the touch buttons % (Android)" },
+    { .table = "touch", .name = "dpad", .kind = NW_SETTING_BOOL, NW_FIELD(touch.dpad),
+      .help = "true: a D-pad instead of the touch stick (Android)" },
+    { .table = "touch", .name = "latch", .kind = NW_SETTING_BOOL, NW_FIELD(touch.latch),
+      .help = "true: on foot, a tap holds L1, L2 or R2 (Android)" },
+    NW_SETTING_PLACE("stick", NW_TOUCH_STICK),
+    NW_SETTING_PLACE("actions", NW_TOUCH_ACTIONS),
+    NW_SETTING_PLACE("l1", NW_TOUCH_L1),
+    NW_SETTING_PLACE("l2", NW_TOUCH_L2),
+    NW_SETTING_PLACE("r1", NW_TOUCH_R1),
+    NW_SETTING_PLACE("r2", NW_TOUCH_R2),
+    NW_SETTING_PLACE("select", NW_TOUCH_SELECT),
+    NW_SETTING_PLACE("start", NW_TOUCH_START),
 };
 
 void nw_settings_defaults(NwSettings *s)
@@ -428,7 +472,7 @@ void nw_settings_defaults(NwSettings *s)
 #undef NW_SWITCH_DEFAULT
     s->master_volume = 100;
     s->voice_volume = 100;
-    s->discord = true;
+    s->discord = NW_SETTINGS_DISCORD;
     s->updates = true;
     SDL_zero(s->log);
     SDL_strlcpy(s->log, "info", sizeof(s->log));
@@ -436,10 +480,10 @@ void nw_settings_defaults(NwSettings *s)
     s->minidump = true;
     s->aspect = 0.0f;
     s->hud = 16.0f / 9.0f;
-    s->window = NW_WINDOW_WINDOWED;
+    s->window = NW_SETTINGS_WINDOW;
     s->resolution = (NwResolution){ 0, 0 };
     s->vsync = NW_VSYNC_ON;
-    s->fps = 0;
+    s->fps = NW_SETTINGS_FPS;
     s->interpolation = true;
     s->scale = 0;
     s->msaa = 0;
@@ -452,6 +496,7 @@ void nw_settings_defaults(NwSettings *s)
     SDL_zero(s->gpu);
     SDL_strlcpy(s->gpu, "auto", sizeof(s->gpu));
     nw_controls_defaults(&s->controls);
+    nw_touch_defaults(&s->touch);
 }
 
 bool nw_settings_equal(const NwSettings *a, const NwSettings *b)

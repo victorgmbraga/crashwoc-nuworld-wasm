@@ -6,6 +6,7 @@
 
 #include "platform/paths.h"
 #include "vfs/store.h"
+#include "vfs/vfs.h"
 
 #define NW_EXTRACT_CHUNK (1u << 20)
 
@@ -341,4 +342,25 @@ bool nw_extract_verify(const char *root, const NwManifest *m, NwProgressFn fn, v
     SDL_free(stamp);
     SDL_free(dir);
     return ok;
+}
+
+const NwManifest *nw_extract_current(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
+                                     NwProgressFn fn, void *user)
+{
+    NwVfs vfs = { 0 };
+    char *partial = nw_extract_path(root, NW_DISC_DIR ".partial");
+    char *final = nw_extract_path(root, NW_DISC_DIR);
+    char *old = nw_extract_path(root, NW_DISC_DIR ".old");
+    const NwManifest *m = partial && final && old ? nw_verify_identity(disc, iso, known) : NULL;
+    bool ok = m && nw_extract_manifest(root, known) == m && nw_vfs_mount(&vfs, NW_VFS_DISC, final) &&
+              nw_extract_verify(root, m, fn, user);
+    nw_vfs_shutdown(&vfs);
+    if (ok) {
+        nw_paths_remove_tree(partial);
+        nw_paths_remove_tree(old);
+    }
+    SDL_free(old);
+    SDL_free(final);
+    SDL_free(partial);
+    return ok ? m : NULL;
 }

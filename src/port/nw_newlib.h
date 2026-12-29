@@ -58,6 +58,7 @@ void nw_srand(unsigned int seed);
 
 /* Only newlib units: elsewhere these are host math.h macros, and MinGW's math.h defines matherr as _matherr. */
 #ifdef NW_NEWLIB_UNIT
+#define __errno nw_errno
 #define matherr nw_matherr
 #define finite nw_finite
 #define isinf nw_isinf

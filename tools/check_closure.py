@@ -48,6 +48,8 @@ def symbols(nm: str, objects: list[str]) -> tuple[set[str], set[str]]:
         if len(parts) < 2 or parts[0].endswith(":"):
             continue
         name = parts[0].removeprefix("__imp_")
+        if sys.platform == "darwin":
+            name = name.removeprefix("_")
         (undefined if parts[1] in ("U", "u") else defined).add(name)
     return defined, undefined
 
@@ -70,6 +72,11 @@ def main() -> int:
     if stray:
         print("retail names the port does not define (they would bind to a host library): "
               + ", ".join(stray), file=sys.stderr)
+        return 1
+    _, retail_uses = symbols(args.nm, [o for o in objects if "nuworld_port.dir" not in o])
+    checked = sorted(n for n in retail_uses if re.fullmatch(r"__\w+_chk", n))
+    if checked:
+        print("buffer checks that trap on what retail writes (_FORTIFY_SOURCE): " + ", ".join(checked), file=sys.stderr)
         return 1
     print(f"{len(objects)} objects; from the host: {', '.join(host)}")
     return 0

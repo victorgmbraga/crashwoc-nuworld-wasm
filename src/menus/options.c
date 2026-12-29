@@ -145,8 +145,10 @@ static void nw_options_card(NwPaint *p, const NwMenuIn *in, const NwOptionsState
         c.y += NW_CHIP_HIGH;
     }
     const NwWord note = nw_row_waits(r, in->view) ? NW_WORD_NEXT_START
-                        : nw_row_open(r, in->view, in->counted) || r->id == NW_ROW_RESOLUTION ? NW_WORD_COUNT
-                                                                                              : NW_WORD_NOT_HERE;
+                        : nw_row_open(r, in->view, in->counted) ||
+                                  (r->id == NW_ROW_RESOLUTION && !in->view->f.android)
+                              ? NW_WORD_COUNT
+                              : NW_WORD_NOT_HERE;
     if (note != NW_WORD_COUNT) {
         c.y += NW_CARD_GAP;
         nw_list_card_text(&c, NW_L_NOTE, note, NW_TONE_LABEL, nw_word(note, in->language));

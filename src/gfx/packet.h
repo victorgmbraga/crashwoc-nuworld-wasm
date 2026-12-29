@@ -17,6 +17,7 @@ struct numtl_s;
 typedef struct NwGpuMesh {
     NwVifMesh mesh;
     unsigned int vao, vbo, ibo;
+    uint8_t alphas[2]; /* the least and the greatest of its vertices */
     uint32_t live; /* the renderer's: 1 + its place among the uploaded objects, 0 none */
     uint64_t serial; /* the renderer's: no other upload has it */
     uint32_t arena, vat, iat; /* batch21.c's */
@@ -54,6 +55,7 @@ typedef struct NwSurf {
     int32_t addr;
     uint16_t tw, th;
     bool tcc;
+    bool scratch; /* memory the game lends it only while it draws (NuTexReserve, NuTexAssignAddr) */
 } NwSurf;
 
 typedef enum NwCmdOp {

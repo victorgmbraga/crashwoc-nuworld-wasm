@@ -25,6 +25,9 @@ void nw_extract_damaged(bool on);
 const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
                                   NwProgressFn progress, void *user);
 
+const NwManifest *nw_extract_current(NwDisc *disc, const NwIso *iso, const NwManifest *const *known, const char *root,
+                                     NwProgressFn progress, void *user);
+
 /* These three answer for the image in use (nw_store_use_image), if there is one.
  * Only checks the stamp; nothing is hashed. */
 bool nw_extract_has_disc(const char *root);

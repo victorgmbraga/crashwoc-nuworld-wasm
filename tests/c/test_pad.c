@@ -10,6 +10,7 @@
 #include "menus/menu.h"
 #include "nups2/ps2ctl.h"
 #include "platform/input.h"
+#include "platform/touch.h"
 #include "port/nameentry.h"
 #include "port/padscript.h"
 #include "web/web.h"
@@ -34,10 +35,12 @@ static void read_until_valid(struct nupad_s *pad)
     }
 }
 
+static struct nupad_s *first;
+
 static void test_shim(void)
 {
     nw_pad_set(&idle);
-    struct nupad_s *pad = NuPs2OpenPad(0, 0);
+    struct nupad_s *pad = first = NuPs2OpenPad(0, 0);
     CHECK(pad != NULL);
     if (!pad) {
         return;
@@ -171,11 +174,11 @@ static void test_gamepad(void)
     nw_controls_defaults(&c);
     c.rumble = 50;
     nw_input_set_controls(&c);
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(rumble_low == 200 * 0x101 / 2 && rumble_high == 0xFFFF / 2);
     c.rumble = 0;
     nw_input_set_controls(&c);
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(rumble_low == 0 && rumble_high == 0);
     nw_input_shutdown();
 
@@ -244,6 +247,7 @@ static bool plug(void)
     desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
     desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     desc.name = "nuworld test pad";
+    desc.Rumble = rumble;
     hands.id = SDL_AttachVirtualJoystick(&desc);
     SDL_Event e = { .gdevice = { .type = SDL_EVENT_GAMEPAD_ADDED, .which = hands.id } };
     nw_input_event(&e);
@@ -331,7 +335,7 @@ static void press(bool keys, uint16_t source, bool down)
 
 static uint16_t poll(void)
 {
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     return nw_input_last().buttons;
 }
 
@@ -349,6 +353,59 @@ static void bind(bool keys, int target, int source)
 {
     CHECK(nw_controls_change(&hands.c, keys, target, (uint16_t)source));
     apply();
+}
+
+static void test_tap(void)
+{
+    CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    struct nupad_s *pad = first;
+    nw_input_release();
+    nw_input_poll(false, false);
+    NuPs2ReadPad(pad);
+    nw_input_tap(NW_PAD_START);
+    nw_input_poll(false, false);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == NW_PAD_START);
+    NuPs2ReadPad(pad);
+    CHECK(pad->paddata_db == NW_PAD_START);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == 0);
+    NuPs2ReadPad(pad);
+    CHECK(pad->paddata == 0);
+    nw_input_tap(NW_PAD_TRIANGLE);
+    nw_input_poll(false, false);
+    nw_input_release();
+    CHECK(nw_input_last().buttons == 0);
+    NuPs2ReadPad(pad);
+    CHECK(pad->paddata == 0);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == 0);
+    nw_input_tap(NW_PAD_TRIANGLE);
+    nw_input_poll(false, false);
+    SDL_Delay(550);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == 0);
+    nw_input_shutdown();
+    SDL_Quit();
+}
+
+static void test_released_pad(void)
+{
+    if (!hands_on()) {
+        return;
+    }
+    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == NW_PAD_CROSS);
+    nw_input_release();
+    CHECK(nw_input_last().buttons == 0);
+    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == 0);
+    button(SDL_GAMEPAD_BUTTON_EAST, true);
+    nw_input_poll(false, false);
+    CHECK(nw_input_last().buttons == NW_PAD_CIRCLE);
+    hands_off();
 }
 
 static void test_listen(void)
@@ -828,7 +885,7 @@ static void player_frame(void)
 {
     const NwControls was = player.s.controls;
     const bool refused = player.view.f.refused;
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     nw_menulink_frame(player.ms += 16);
     if (SDL_memcmp(&was, &player.s.controls, sizeof(was)) != 0) {
         nw_input_set_controls(&player.s.controls);
@@ -1052,18 +1109,18 @@ static void test_prompts(void)
     NwControls c;
     nw_controls_defaults(&c);
     nw_input_set_controls(&c);
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(nw_input_prompt_style() == NW_PROMPTS_PLAYSTATION);
     c.prompts = NW_PROMPTS_DECK;
     nw_input_set_controls(&c);
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(nw_input_prompt_style() == NW_PROMPTS_DECK);
     nw_input_shutdown();
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(nw_input_prompt_style() == NW_PROMPTS_DECK);
     c.prompts = NW_PROMPTS_AUTO;
     nw_input_set_controls(&c);
-    nw_input_poll(false);
+    nw_input_poll(false, false);
     CHECK(nw_input_prompt_style() == NW_PROMPTS_KEYBOARD);
     SDL_DetachVirtualJoystick(id);
     SDL_Quit();
@@ -1092,7 +1149,7 @@ static void test_name_entry(void)
     NwControls c;
     nw_controls_defaults(&c);
     nw_input_set_controls(&c);
-    nw_input_poll(true);
+    nw_input_poll(true, false);
 
     static struct cursor_s cursor;
     static struct nupad_s pad;
@@ -1102,35 +1159,288 @@ static void test_name_entry(void)
     cursor.item_frame = 1;
     nw_nameentry_proc(&cursor, &pad, &taken);
     CHECK(nw_nameentry_wanted());
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(!nw_nameentry_keyboard());
 
     nw_nameentry_set_keyboard(true);
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(nw_nameentry_keyboard());
     SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
     SDL_UpdateJoysticks();
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(!nw_nameentry_keyboard());
     SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, false);
     SDL_UpdateJoysticks();
     nw_nameentry_set_keyboard(true);
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(nw_nameentry_keyboard());
     SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, SDL_JOYSTICK_AXIS_MAX);
     SDL_UpdateJoysticks();
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(!nw_nameentry_keyboard());
     SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0);
     SDL_UpdateJoysticks();
 
     cursor.menu = 0;
     nw_nameentry_proc(&cursor, &pad, &taken);
-    nw_input_poll(true);
+    nw_input_poll(true, false);
     CHECK(!nw_nameentry_wanted());
     nw_input_shutdown();
     SDL_DetachVirtualJoystick(id);
     SDL_Quit();
+}
+
+static void finger(Uint32 type, SDL_FingerID id, NwTouchPart part, float down)
+{
+    NwTouchView v;
+    nw_touch_view(&v);
+    SDL_Event e = { .tfinger = { .type = type, .fingerID = id, .x = v.part[part].x / 1000.0f,
+                                 .y = (v.part[part].y + v.part[part].h * down) / 500.0f } };
+    nw_input_event(&e);
+}
+
+static uint16_t touch_reads(void)
+{
+    nw_input_poll(true, false);
+    NuPs2ReadPad(first);
+    return nw_input_last().buttons;
+}
+
+static void touch_on(void)
+{
+    NwTouchOptions o;
+    nw_touch_defaults(&o);
+    nw_touch_enable(true);
+    nw_touch_set_options(&o);
+    nw_touch_set_screen(1000, 500, 1.0f);
+    nw_touch_scene(false, true, 0);
+}
+
+static void test_touch_pad(void)
+{
+    if (!hands_on()) {
+        return;
+    }
+    touch_on();
+    nw_touch_show(true);
+    rumble_low = rumble_high = 0;
+    SDL_Delay(130);
+    nw_input_poll(true, false);
+    CHECK(rumble_low == 0 && rumble_high == 0);
+    nw_touch_show(false);
+    SDL_Delay(130);
+    button(SDL_GAMEPAD_BUTTON_EAST, true);
+    CHECK(touch_reads() == NW_PAD_CIRCLE && !nw_touch_shown() && nw_input_prompt_style() == NW_PROMPTS_XBOX);
+    CHECK(rumble_low == 200 * 0x101 && rumble_high == 0xFFFF);
+    button(SDL_GAMEPAD_BUTTON_EAST, false);
+    CHECK(touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_START, 0.0f);
+    CHECK(touch_reads() == 0 && nw_touch_shown() && nw_input_prompt_style() == NW_PROMPTS_PLAYSTATION);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_START, 0.0f);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_ACTIONS, 0.67f);
+    finger(SDL_EVENT_FINGER_DOWN, 2, NW_TOUCH_R2, 0.0f);
+    CHECK(touch_reads() == (NW_PAD_CROSS | NW_PAD_R2) && nw_input_last().r2 == 0xFF && first->rdata.r2_alg == 0xFF);
+    finger(SDL_EVENT_FINGER_MOTION, 1, NW_TOUCH_ACTIONS, -0.67f);
+    CHECK(touch_reads() == (NW_PAD_TRIANGLE | NW_PAD_R2));
+    finger(SDL_EVENT_FINGER_CANCELED, 1, NW_TOUCH_ACTIONS, 0.0f);
+    CHECK(touch_reads() == NW_PAD_R2 && nw_touch_shown());
+    nw_input_release();
+    CHECK(nw_input_last().buttons == 0 && touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_UP, 2, NW_TOUCH_R2, 0.0f);
+
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_L1, 0.0f);
+    nw_input_poll(true, false);
+    nw_input_poll(true, false);
+    CHECK(nw_input_last().buttons == NW_PAD_L1);
+    NuPs2ReadPad(first);
+    CHECK(touch_reads() == 0);
+
+    listen(NW_INPUT_LISTEN_PAD);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    CHECK(!nw_input_listens() && nw_input_heard(NW_INPUT_OWNER_MENU) == 0 && touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_L1, 0.0f);
+    CHECK(touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    CHECK(touch_reads() == NW_PAD_L1);
+    listen(NW_INPUT_LISTEN_PAD);
+    CHECK(touch_reads() == 0);
+    listen(NW_INPUT_LISTEN_OFF);
+    CHECK(touch_reads() == 0 && touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_L1, 0.0f);
+
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(touch_reads() == NW_PAD_CROSS && !nw_touch_shown());
+    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(touch_reads() == 0);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_L1, 0.0f);
+
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    CHECK(nw_touch_shown());
+    key(SDL_SCANCODE_SPACE, true);
+    CHECK(touch_reads() == NW_PAD_CROSS && !nw_touch_shown() && nw_input_prompt_style() == NW_PROMPTS_KEYBOARD);
+    key(SDL_SCANCODE_SPACE, false);
+    CHECK(touch_reads() == 0);
+
+    unplug();
+    CHECK(nw_touch_shown() && touch_reads() == 0 && nw_input_prompt_style() == NW_PROMPTS_PLAYSTATION);
+    CHECK(plug() && !nw_touch_shown());
+    nw_input_shutdown();
+    nw_touch_show(true);
+    CHECK(!nw_input_has_pad());
+    nw_input_start();
+    CHECK(nw_input_has_pad() && !nw_touch_shown());
+    unplug();
+    CHECK(nw_touch_shown());
+    nw_input_start();
+    CHECK(!nw_input_has_pad() && nw_touch_shown());
+    nw_touch_enable(false);
+    CHECK(touch_reads() == 0 && nw_input_prompt_style() == NW_PROMPTS_KEYBOARD);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_L1, 0.0f);
+    CHECK(touch_reads() == 0);
+    hands_off();
+}
+
+static void test_knock(void)
+{
+    if (!hands_on()) {
+        return;
+    }
+    const int left = SDL_GAMEPAD_BUTTON_LEFT_STICK, right = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+    CHECK(!nw_input_knocked());
+    button(left, true);
+    button(left, false);
+    button(right, true);
+    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!nw_input_knocked());
+    button(left, true);
+    CHECK(nw_input_knocked() && !nw_input_knocked());
+    button(left, false);
+    button(right, false);
+    button(right, true);
+    CHECK(!nw_input_knocked());
+    button(left, true);
+    CHECK(nw_input_knocked());
+    button(left, false);
+    button(right, false);
+    button(left, true);
+    nw_input_release();
+    button(right, true);
+    CHECK(!nw_input_knocked());
+    button(right, false);
+    listen(NW_INPUT_LISTEN_PAD);
+    button(left, true);
+    listen(NW_INPUT_LISTEN_OFF);
+    button(right, true);
+    CHECK(!nw_input_knocked());
+    button(left, false);
+    button(right, false);
+    CHECK(poll() == 0);
+
+    touch_on();
+    for (SDL_FingerID i = 1; i <= 4; i++) {
+        CHECK(!nw_input_knocked());
+        finger(SDL_EVENT_FINGER_DOWN, i, NW_TOUCH_R2, 0.0f);
+    }
+    CHECK(nw_input_knocked() && !nw_input_knocked());
+    nw_input_poll(true, true);
+    for (SDL_FingerID i = 1; i <= 4; i++) {
+        finger(SDL_EVENT_FINGER_UP, i, NW_TOUCH_R2, 0.0f);
+    }
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    nw_input_poll(true, true);
+    NwTouchView v;
+    nw_touch_view(&v);
+    CHECK(!v.shown && nw_touch_shown() && nw_input_last().buttons == 0);
+    nw_input_poll(true, false);
+    nw_touch_view(&v);
+    CHECK(v.shown && nw_input_last().buttons == 0);
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_R2, 0.0f);
+    listen(NW_INPUT_LISTEN_PAD);
+    nw_input_poll(true, true);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    CHECK(nw_input_listens());
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_R2, 0.0f);
+    nw_input_poll(true, false);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    CHECK(!nw_input_listens());
+    CHECK(poll() == 0);
+    nw_touch_enable(false);
+    hands_off();
+}
+
+static void test_touch_name(void)
+{
+    if (!hands_on()) {
+        return;
+    }
+    static struct cursor_s cursor;
+    static struct nupad_s pad;
+    uint32_t taken = 0;
+    touch_on();
+    button(SDL_GAMEPAD_BUTTON_EAST, true);
+    CHECK(touch_reads() == NW_PAD_CIRCLE && !nw_touch_shown());
+    button(SDL_GAMEPAD_BUTTON_EAST, false);
+    CHECK(touch_reads() == 0);
+    Game.language = 0;
+    cursor.menu = 2;
+    cursor.item_frame = 1;
+    nw_nameentry_proc(&cursor, &pad, &taken);
+    CHECK(nw_nameentry_wanted() && touch_reads() == 0 && !nw_nameentry_keyboard());
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    CHECK(touch_reads() == 0 && nw_nameentry_keyboard());
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_R2, 0.0f);
+    NwTouchView v;
+    nw_touch_view(&v);
+    CHECK(!v.shown);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    CHECK(touch_reads() == 0 && nw_nameentry_keyboard());
+    finger(SDL_EVENT_FINGER_UP, 1, NW_TOUCH_R2, 0.0f);
+
+    cursor.menu = 0;
+    nw_nameentry_proc(&cursor, &pad, &taken);
+    CHECK(touch_reads() == 0 && !nw_nameentry_wanted());
+    nw_touch_view(&v);
+    CHECK(v.shown);
+    finger(SDL_EVENT_FINGER_DOWN, 1, NW_TOUCH_R2, 0.0f);
+    CHECK(touch_reads() == NW_PAD_R2);
+    nw_touch_enable(false);
+    hands_off();
+}
+
+static void test_touch_name_covered(void)
+{
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_Window *window = SDL_Init(SDL_INIT_VIDEO) ? SDL_CreateWindow("test_pad", 64, 64, 0) : NULL;
+    CHECK(window != NULL);
+    if (!window || !hands_on()) {
+        return;
+    }
+    static struct cursor_s cursor;
+    static struct nupad_s pad;
+    uint32_t taken = 0;
+    touch_on();
+    Game.language = 0;
+    cursor.menu = 2;
+    cursor.item_frame = 1;
+    nw_nameentry_proc(&cursor, &pad, &taken);
+    nw_input_poll(true, false);
+    CHECK(SDL_TextInputActive(window));
+    nw_input_poll(true, true);
+    CHECK(nw_nameentry_wanted() && !SDL_TextInputActive(window));
+    SDL_StartTextInput(window);
+    nw_input_poll(true, true);
+    CHECK(SDL_TextInputActive(window));
+    nw_input_poll(true, false);
+    CHECK(SDL_TextInputActive(window));
+    cursor.menu = 0;
+    nw_nameentry_proc(&cursor, &pad, &taken);
+    nw_input_poll(true, false);
+    CHECK(!SDL_TextInputActive(window));
+    nw_touch_enable(false);
+    hands_off();
 }
 
 int main(void)
@@ -1139,6 +1449,8 @@ int main(void)
     test_gamepad();
     test_keyboard();
     test_rule();
+    test_tap();
+    test_released_pad();
     test_listen();
     test_listen_unbound();
     test_listen_trigger();
@@ -1147,6 +1459,10 @@ int main(void)
     test_two_owners();
     test_prompts();
     test_name_entry();
+    test_touch_pad();
+    test_knock();
+    test_touch_name();
+    test_touch_name_covered();
     test_only_the_page();
     test_script();
 #ifdef __EMSCRIPTEN__

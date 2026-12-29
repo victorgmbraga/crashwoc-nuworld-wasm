@@ -6,6 +6,7 @@
 #include "nucore/nuerror.h"
 #include "nu3d/nuvport.h"
 #include "gameplay/gameplay.h"
+#include "gameplay/lowerscreen.h"
 #include "nups2/ps2video.h"
 #include "port/capture.h"
 #include "port/dump.h"
@@ -575,6 +576,7 @@ int NuPs2ScreenSwap(int vsync)
         nw_gameplay_swap();
         nw_level_poll();
         nw_presence_swap();
+        nw_lowerscreen_swap();
     } else {
         half_offset = 1;
     }

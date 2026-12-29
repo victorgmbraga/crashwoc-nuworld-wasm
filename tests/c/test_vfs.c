@@ -249,6 +249,13 @@ static void test_formats(void)
     CHECK_FAILS(nw_disc_open(&disc, scratch_path("lost.cue")), "lost.bin");
     write_text("empty.cue", "REM nothing\n");
     CHECK_FAILS(nw_disc_open(&disc, scratch_path("empty.cue")), "no FILE");
+    write_text("document", "FILE \"mode2.bin\" BINARY\n  TRACK 01 MODE2/2352\n");
+    CHECK_FAILS(nw_disc_open(&disc, scratch_path("document")), "cue sheet, choose the .bin");
+    if (SDL_CreateDirectory("content:")) {
+        CHECK(SDL_CopyFile(scratch_path("document"), "content:/primary%3ACrash.cue"));
+        CHECK_FAILS(nw_disc_open(&disc, "content://primary%3ACrash.cue"), "cue sheet, choose the .bin");
+        CHECK(SDL_RemovePath("content:/primary%3ACrash.cue") && SDL_RemovePath("content:"));
+    }
 
     memset(img->data, 0, sizeof(img->data));
     write_file("zero.iso", img->data, img->size);
@@ -544,6 +551,13 @@ static void test_import(void)
     SDL_SaveFile(AT("disc/OLD.TXT"), "old", 3);
     CHECK(nw_extract_disc(&disc, &iso, t.known, root, NULL, NULL) && !exists(AT("disc/OLD.TXT")));
     nw_extract_in_place(false);
+
+    CHECK(SDL_CreateDirectory(AT("disc.partial")) && SDL_CreateDirectory(AT("disc.old")));
+    CHECK(nw_extract_current(&disc, &iso, t.known, root, NULL, NULL) == &t.m);
+    CHECK(!exists(AT("disc.partial")) && !exists(AT("disc.old")));
+    SDL_SaveFile(AT("disc/SYSTEM.CNF"), "changed", 7);
+    CHECK_FAILS(nw_extract_current(&disc, &iso, t.known, root, NULL, NULL), "SYSTEM.CNF is 7 bytes");
+    SDL_SaveFile(AT("disc/SYSTEM.CNF"), pal_cnf, strlen(pal_cnf));
 #ifdef SDL_PLATFORM_WINDOWS
     /* A file held open in disc/ blocks the swap: the import fails cleanly and keeps the old disc/. */
     SDL_IOStream *held = SDL_IOFromFile(AT("disc/SYSTEM.CNF"), "rb");

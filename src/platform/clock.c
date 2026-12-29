@@ -71,7 +71,7 @@ static void nw_clock_emit(NwClock *c, unsigned n)
     SDL_UnlockMutex(c->lock);
 }
 
-void nw_clock_hold(bool on)
+void nw_clock_hold_all(bool on)
 {
     SDL_SetAtomicInt(&nw_clock_held, on);
 }
@@ -82,6 +82,11 @@ static int SDLCALL nw_clock_run(void *arg)
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL);
     for (;;) {
         SDL_LockMutex(c->lock);
+        while (c->held_at && !c->quit) {
+            SDL_WaitCondition(c->cond, c->lock);
+        }
+        c->timing.t0 += c->late_ns;
+        c->late_ns = 0;
         bool quit = c->quit;
         SDL_UnlockMutex(c->lock);
         if (quit) {
@@ -96,6 +101,7 @@ static int SDLCALL nw_clock_run(void *arg)
         uint64_t deadline = nw_clock_deadline(&c->timing), now = SDL_GetTicksNS();
         if (now < deadline) {
             SDL_DelayPrecise(deadline - now);
+            continue;
         }
         unsigned n = nw_clock_due(&c->timing, SDL_GetTicksNS());
         if (n) {
@@ -129,6 +135,7 @@ void nw_clock_stop(NwClock *c)
     if (c->thread) {
         SDL_LockMutex(c->lock);
         c->quit = true;
+        SDL_BroadcastCondition(c->cond);
         SDL_UnlockMutex(c->lock);
         SDL_WaitThread(c->thread, NULL);
         c->thread = NULL;
@@ -152,8 +159,8 @@ uint64_t nw_clock_edges(NwClock *c)
 
 double nw_clock_time(NwClock *c)
 {
-    uint64_t now = SDL_GetTicksNS();
     SDL_LockMutex(c->lock);
+    uint64_t now = c->held_at ? c->held_at : SDL_GetTicksNS();
     uint64_t edges = c->edges, at = c->edge_ns;
     SDL_UnlockMutex(c->lock);
     double part = now > at && c->timing.period ? (double)(now - at) / (double)c->timing.period : 0.0;
@@ -201,4 +208,29 @@ void nw_clock_wake(NwClock *c)
     c->wakes++;
     SDL_BroadcastCondition(c->cond);
     SDL_UnlockMutex(c->lock);
+}
+
+void nw_clock_hold(NwClock *c, bool held)
+{
+    SDL_LockMutex(c->lock);
+    uint64_t now = SDL_GetTicksNS();
+    if (held && !c->held_at) {
+        c->held_at = now;
+    } else if (!held && c->held_at) {
+        uint64_t gap = now - c->held_at;
+        c->held_ns += gap;
+        c->late_ns += gap;
+        c->edge_ns += gap;
+        c->held_at = 0;
+    }
+    SDL_UnlockMutex(c->lock);
+    nw_clock_wake(c);
+}
+
+uint64_t nw_clock_ns(NwClock *c)
+{
+    SDL_LockMutex(c->lock);
+    uint64_t ns = (c->held_at ? c->held_at : SDL_GetTicksNS()) - c->held_ns;
+    SDL_UnlockMutex(c->lock);
+    return ns;
 }

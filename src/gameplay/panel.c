@@ -6,6 +6,7 @@
 #include "gameplay/bosshealth.h"
 #include "gameplay/hubcrunch.h"
 #include "gameplay/hubgem.h"
+#include "gameplay/lowerscreen.h"
 #include "gameplay/minigame.h"
 #include "gameplay/vehiclehints.h"
 
@@ -37,6 +38,7 @@ void ResetPanelDebris(void)
 {
     ResetPanelDebris__retail();
     nw_vehicle_hints_reset();
+    nw_lowerscreen_start();
 }
 
 s32 DrawPanel3DTempCharacter(u16 xrot, u16 yrot, u16 zrot, s32 rot, f32 x, f32 y, f32 z, f32 scale)

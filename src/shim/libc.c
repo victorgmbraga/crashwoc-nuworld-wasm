@@ -12,7 +12,7 @@ static _Alignas(16) unsigned char nw_reent[1024];
 static size_t nw_rand_at; /* rand's state in it */
 void *_impure_ptr[1] = { nw_reent };
 
-int *__errno(void)
+int *nw_errno(void)
 {
     return (int *)_impure_ptr[0];
 }

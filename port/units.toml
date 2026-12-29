@@ -91,8 +91,8 @@ schema = 1
 "nups2/asmdma" = { treatment = "replace" }
 "nups2/clipping" = { treatment = "compile" }
 
-"gamelib/terrain" = { treatment = "compile", override = ["ReadTerrain"], wrap = ["NewTerrainScaleY", "TerrainImpact",
-    "HitWallSpline"] }
+"gamelib/terrain" = { treatment = "compile", override = ["ReadTerrain"], wrap = ["NewShadowMaskPlatRot", "NewTerrainScaleY",
+    "TerrainImpact", "HitWallSpline"] }
 "gamelib/debris" = { treatment = "compile", wrap = ["DebrisCollisionCheck", "DebrisDraw"] }
 "gamelib/edptl" = { treatment = "editor", runtime = ["ParticleReset", "edppDestroyAll*",
     "edppRegisterPointerToGameCharLocation", "edppLoadEffects", "edppMergeEffects", "edppRestartAllEffectsInLevel",
@@ -140,7 +140,7 @@ schema = 1
 "game/camera" = { treatment = "compile", wrap = ["InitRails", "MoveGameCamera"] }
 "game/game" = { treatment = "compile", wrap = ["CheckFinish", "DefaultTimeTrialNames", "DrawMenu", "DrawMenuEntry",
     "DrawMenuEntry2", "DrawNameInputTable", "DrawTransporters", "GetMenuInfo", "HitWumpa", "HubDrawItems",
-    "InitObjectTable", "NewGame", "NewLevelTime", "ProcMenu", "SeekRot", "StartTimeTrial",
+    "HubSelect", "InitObjectTable", "NewGame", "NewLevelTime", "ProcMenu", "SeekRot", "StartTimeTrial",
     "UpdateWumpa"], expose = ["dme_sx"] }
 "game/crate" = { treatment = "compile", override = ["AddQuad3DrotXYZ"] }
 "game/game_obj" = { treatment = "compile", wrap = ["MoveLoopXZ", "PlayerCreatureCollisions", "ObjectRotation",

@@ -10,6 +10,7 @@
 #include "gameplay/holiday.h"
 #include "gameplay/hubgem.h"
 #include "gameplay/jeep.h"
+#include "gameplay/lowerscreen.h"
 #include "gameplay/menutheme.h"
 #include "gameplay/nativemenu.h"
 #include "gameplay/previews.h"
@@ -52,12 +53,14 @@ void InitObjectTable(void)
     nw_holiday_level();
     nw_boss_pics_level();
     nw_previews_level();
+    nw_lowerscreen_level();
 }
 
 void HubDrawItems(void)
 {
     nw_previews_draw(true);
     HubDrawItems__retail();
+    nw_hubgem_fences();
     nw_previews_draw(false);
 }
 

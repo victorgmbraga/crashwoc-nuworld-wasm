@@ -190,6 +190,7 @@ static bool nw_vu_alpha = true;
 static float nw_vu21_wave[32][4];
 static uint32_t nw_vu21_waves;
 static const NwVuObject *nw_vu21_object;
+static NwVuProgram nw_vu21_used;
 static bool nw_vu21_testing; /* GL_ALPHA_TEST */
 static bool nw_vu21_sure;  /* no pixel of the draw fails the alpha test */
 static bool nw_vu21_clear; /* nor is any far enough for fog */
@@ -314,7 +315,7 @@ void nw_vu_unbound(void)
     nw_vu21_bound = ~0u;
 }
 
-void nw_vu_bind(uint32_t unit, unsigned int tex)
+void nw_vu_unit(uint32_t unit, unsigned int tex)
 {
     if (unit) {
         glActiveTexture(GL_TEXTURE0 + unit);
@@ -406,9 +407,10 @@ uint32_t nw_vu_use(NwVuProgram program, const NwVuObject *o, const NwVuMaterial 
     nw_vu21_sure = nw_vu21_passes(program, m);
     static const GLenum ztst[4] = { GL_NEVER, GL_ALWAYS, GL_LEQUAL, GL_LESS };
     nw_vu21_object = o;
+    nw_vu21_used = program;
     glDepthFunc(ztst[m->state.ztst & 3]);
     if (m->tex && m->tex->index) {
-        nw_vu_bind(0, m->tex->index);
+        nw_vu_unit(0, m->tex->index);
         nw_vu21_sampler((NwVuTexture *)m->tex, &m->state);
     }
     uint32_t n = nw_mtl_passes(&m->state, pass);
@@ -439,7 +441,7 @@ void nw_vu21_end(void)
 }
 
 /* The program follows from the pass, so all of the state is set here. */
-void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pass)
+void nw_vu_pass(const NwVuMaterial *m, const NwMtlPass *pass)
 {
     static const GLenum ops[] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT };
     static const GLenum factors[] = { GL_ZERO,      GL_ONE,       GL_SRC_ALPHA,          GL_ONE_MINUS_SRC_ALPHA,
@@ -488,7 +490,7 @@ void nw_vu_pass(NwVuProgram program, const NwVuMaterial *m, const NwMtlPass *pas
               : !m->state.abe || (!b.as_colour && b.dst != NW_BLEND_ONE)      ? FOG_BLEND
               : b.as_colour                                                   ? FOG_NONE
                                                                               : FOG_FADE;
-    NwVu21 *v = nw_vu21_program(program, !textured ? TEX_NONE : m->tex->tcc || !surface ? TEX_RGBA : TEX_RGB, test,
+    NwVu21 *v = nw_vu21_program(nw_vu21_used, !textured ? TEX_NONE : m->tex->tcc || !surface ? TEX_RGBA : TEX_RGB, test,
                                 m->state.abe && b.as_colour, fog);
     glColorMask(pass->rgb, pass->rgb, pass->rgb, pass->alpha && nw_vu_alpha);
     glDepthMask(pass->z);
@@ -709,6 +711,13 @@ void nw_vu21_skin_attribs(size_t offset)
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, (const void *)(offset + 4 * sizeof(float)));
 }
 
+/* This renderer sets all of a draw's state with it, and has one way to draw. */
+void nw_vu_dirty(void) {}
+void nw_vu_shortcuts(bool on)
+{
+    (void)on;
+}
+
 /* What the backend asks for and this renderer does not draw yet. */
 NwVuProgram nw_vu_skin_program(const char *package)
 {
@@ -726,15 +735,14 @@ NwVuProgram nw_vu_particle_program(const NwVuTexture *texture, const NwMtlState 
     (void)state;
     return NW_VU_PTL_GENERAL;
 }
-bool nw_vu_texture_rgba(NwVuTexture *tex, const NwTex *t)
+bool nw_vu_texture_index(NwVuTexture *tex, const NwTex *t)
 {
     (void)tex;
     (void)t;
     return false;
 }
-void nw_vu_skin(NwVuProgram program, uint32_t joints, uint32_t weights, uint32_t nweights)
+void nw_vu_skin(uint32_t joints, uint32_t weights, uint32_t nweights)
 {
-    (void)program;
     (void)joints;
     (void)weights;
     (void)nweights;
@@ -745,18 +753,16 @@ void nw_vu_silhouette(bool skin, const float lv[16], uint32_t joints)
     (void)lv;
     (void)joints;
 }
-void nw_vu_ptl(NwVuProgram program, const uint32_t image[132][4])
+void nw_vu_ptl(const uint32_t image[132][4])
 {
-    (void)program;
     (void)image;
 }
 void nw_vu_ptl_attribs(size_t offset)
 {
     (void)offset;
 }
-void nw_vu_gem(NwVuProgram program, const NwVuGem *g)
+void nw_vu_gem(const NwVuGem *g)
 {
-    (void)program;
     (void)g;
 }
 void nw_vu_skin_attribs(void)

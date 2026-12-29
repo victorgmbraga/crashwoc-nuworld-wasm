@@ -29,6 +29,9 @@ One issue, one pull request. Problems with the decompilation itself belong in
 - Linux: the X11, Wayland and audio packages. On Ubuntu 22.04: `libx11-dev libxext-dev libxrandr-dev libxcursor-dev
   libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev
   libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libibus-1.0-dev`
+- macOS: Homebrew's `llvm@22`, first in `PATH`; Xcode's clang is a different version
+- Android: clang 22, the SDK (`ANDROID_HOME`: `platforms;android-35`, `build-tools;36.1.0`,
+  `platform-tools`), NDK 28.2 (`ANDROID_NDK_HOME`) and a JDK 17 or newer
 
 **Build**
 
@@ -40,7 +43,14 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-The `debug` and `asan` presets work the same way.
+The `debug` and `asan` presets work the same way. For Android, `NuWorld Dev` installs next to a released NuWorld:
+
+```sh
+cmake --preset android
+cmake --build --preset android
+python tools/apk.py make build/android dist
+adb install -r dist/crashwoc-nuworld-android-arm64.apk
+```
 
 
 ## Where changes are made

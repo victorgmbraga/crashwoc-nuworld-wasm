@@ -14,6 +14,7 @@ extern "C" {
 
 #define NW_UI_FONT_SIZE 20.0f
 #define NW_UI_COMPACT_FONT_SIZE 22.0f
+#define NW_UI_PHONE_HEIGHT 440.0f
 
 /* build/gen/fonts.c, from assets/fonts/ (cmake/embed.cmake). */
 extern "C" const unsigned char nw_font_regular[], nw_font_bold[];
@@ -77,6 +78,13 @@ static void nw_ui_style(float scale)
         c[ImGuiCol_TextLink] = nw_ui_rgb(0xffb35c);
     }
 
+#ifdef SDL_PLATFORM_ANDROID
+    if (nw_ui_compact) {
+        style.TouchExtraPadding = ImVec2(4.0f, 4.0f);
+        style.ScrollbarSize = 26.0f;
+        style.GrabMinSize = 24.0f;
+    }
+#endif
     style.FontSizeBase = nw_ui_compact ? NW_UI_COMPACT_FONT_SIZE : NW_UI_FONT_SIZE;
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
@@ -87,6 +95,12 @@ static void nw_ui_style(float scale)
 static float nw_ui_content_scale(void)
 {
     float scale = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(nw_ui_window));
+#ifdef SDL_PLATFORM_ANDROID
+    int height;
+    if (SDL_GetWindowSizeInPixels(nw_ui_window, NULL, &height)) {
+        scale = SDL_min(scale, (float)height / NW_UI_PHONE_HEIGHT);
+    }
+#endif
     return scale > 0.0f ? scale : 1.0f;
 }
 
@@ -142,7 +156,8 @@ bool nw_ui_restore(void)
 void nw_ui_event(const SDL_Event *e)
 {
     ImGui_ImplSDL3_ProcessEvent(e);
-    if (e->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+    if (e->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+        e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
         float scale = nw_ui_content_scale();
         if (scale != nw_ui_scale) {
             nw_ui_style(scale);

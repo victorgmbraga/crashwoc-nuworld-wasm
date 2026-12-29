@@ -25,6 +25,7 @@ typedef struct NwPromptDevice {
     int type;      /* the gamepad's SDL_GamepadType */
     uint16_t vendor, product;
     bool deck;
+    bool touch;
 } NwPromptDevice;
 
 NwPromptStyle nw_prompts_style(NwPromptStyle style, const NwPromptDevice *d);

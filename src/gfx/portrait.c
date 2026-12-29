@@ -9,7 +9,7 @@
 #define NW_PORTRAIT_CUTOUT 0.3f
 
 typedef struct NwPortraitView {
-    float eye[3], r[3], u[3], f[3];
+    float eye[3], mid[3], r[3], u[3], f[3];
     float scale, mx, my, ox, oy;
 } NwPortraitView;
 
@@ -62,6 +62,20 @@ static bool nw_portrait_same(const float a[3], const float b[3])
            nw_portrait_cell(a[2]) == nw_portrait_cell(b[2]);
 }
 
+static void nw_portrait_facing(float o[3], const float a[3], const float b[3], const float c[3], const float eye[3])
+{
+    float e1[3], e2[3], to_eye[3];
+    nw_portrait_sub(e1, b, a);
+    nw_portrait_sub(e2, c, a);
+    nw_portrait_cross(o, e1, e2);
+    nw_portrait_sub(to_eye, eye, a);
+    if (nw_portrait_dot(o, to_eye) < 0.0f) {
+        for (int i = 0; i < 3; i++) {
+            o[i] = -o[i];
+        }
+    }
+}
+
 /* PS2 strips mix their winding: each face is turned to the eye before the welded normals add up. */
 static float (*nw_portrait_normals(const NwPortraitMesh *m, const float eye[3]))[3]
 {
@@ -91,17 +105,13 @@ static float (*nw_portrait_normals(const NwPortraitMesh *m, const float eye[3]))
     }
     for (uint32_t t = 0; t < m->ntri; t++) {
         const float *a = m->v[m->tri[t][0]].p, *b = m->v[m->tri[t][1]].p, *c = m->v[m->tri[t][2]].p;
-        float e1[3], e2[3], fn[3], to_eye[3];
-        nw_portrait_sub(e1, b, a);
-        nw_portrait_sub(e2, c, a);
-        nw_portrait_cross(fn, e1, e2);
-        nw_portrait_sub(to_eye, eye, a);
-        float s = nw_portrait_dot(fn, to_eye) < 0.0f ? -1.0f : 1.0f;
+        float fn[3];
+        nw_portrait_facing(fn, a, b, c, eye);
         for (int k = 0; k < 3; k++) {
             float *d = acc[weld[m->tri[t][k]]];
-            d[0] += s * fn[0];
-            d[1] += s * fn[1];
-            d[2] += s * fn[2];
+            d[0] += fn[0];
+            d[1] += fn[1];
+            d[2] += fn[2];
         }
     }
     for (uint32_t i = 0; i < m->nv; i++) {
@@ -154,6 +164,7 @@ static void nw_portrait_view(NwPortraitView *view, const NwPortraitMesh *m, cons
     /* left-handed */
     float to_eye[3] = { sinf(yaw) * cosf(pitch), sinf(pitch), -cosf(yaw) * cosf(pitch) }, up[3] = { 0.0f, 1.0f, 0.0f };
     for (int i = 0; i < 3; i++) {
+        view->mid[i] = mid[i];
         view->eye[i] = mid[i] + to_eye[i] * radius * 6.0f;
         view->f[i] = -to_eye[i];
     }
@@ -197,6 +208,172 @@ static void nw_portrait_shade(const NwPortraitLook *look, const float albedo[3],
     }
 }
 
+static float nw_portrait_mix(float a, float b, float t)
+{
+    return a + (b - a) * t;
+}
+
+static float nw_portrait_step(float from, float to, float x)
+{
+    const float t = SDL_clamp((x - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static void nw_portrait_mirror(float o[3], const float v[3], const float n[3])
+{
+    const float d = 2.0f * nw_portrait_dot(v, n);
+    for (int i = 0; i < 3; i++) {
+        o[i] = d * n[i] - v[i];
+    }
+}
+
+static void nw_portrait_bend(float o[3], const float v[3], const float n[3], float eta)
+{
+    const float d = nw_portrait_dot(v, n), k = SDL_max(1.0f - eta * eta * (1.0f - d * d), 0.0f);
+    for (int i = 0; i < 3; i++) {
+        o[i] = (eta * d - sqrtf(k)) * n[i] - eta * v[i];
+    }
+}
+
+static float nw_portrait_box(const float v[3], const float dir[3], float soft, float hot)
+{
+    const float d = nw_portrait_dot(v, dir) / sqrtf(nw_portrait_dot(dir, dir));
+    return (nw_portrait_step(soft, 0.985f, d) * 0.6f + nw_portrait_step(hot, 0.997f, d) * 2.4f) * 0.35f;
+}
+
+static void nw_portrait_studio(const float d[3], const NwPortraitView *view, float out[3])
+{
+    static const float ground[3] = { 0.10f, 0.10f, 0.13f }, sky[3] = { 0.62f, 0.66f, 0.78f };
+    static const float warm[3] = { 1.08f, 0.98f, 0.88f }, cold[3] = { 0.88f, 0.97f, 1.10f };
+    static const float dir[3][3] = { { -0.55f, 0.62f, -0.55f }, { 0.72f, 0.32f, -0.42f }, { 0.1f, 0.35f, 0.93f } };
+    static const float light[3][3] = { { 2.6f, 2.5f, 2.3f }, { 1.5f, 1.7f, 2.0f }, { 1.8f, 1.8f, 1.8f } };
+    static const float edge[3][2] = { { 0.80f, 0.975f }, { 0.84f, 0.98f }, { 0.86f, 0.985f } };
+    const float v[3] = { nw_portrait_dot(d, view->r), nw_portrait_dot(d, view->u), nw_portrait_dot(d, view->f) };
+    const float up = nw_portrait_step(-0.6f, 0.9f, v[1]), ring = 0.5f * expf(-fabsf(v[1] - 0.05f) * 14.0f);
+    float box[3];
+    for (int k = 0; k < 3; k++) {
+        box[k] = nw_portrait_box(v, dir[k], edge[k][0], edge[k][1]);
+    }
+    for (int i = 0; i < 3; i++) {
+        const float c = nw_portrait_mix(ground[i], sky[i], up) * nw_portrait_mix(warm[i], cold[i], 0.5f + 0.5f * v[0]);
+        out[i] = nw_portrait_mix(c, 0.55f * (0.5f + 0.9f * up), 0.3f) + ring;
+        for (int k = 0; k < 3; k++) {
+            out[i] += light[k][i] * box[k];
+        }
+    }
+}
+
+static float nw_portrait_grey(const float c[3])
+{
+    return c[0] * 0.3f + c[1] * 0.5f + c[2] * 0.2f;
+}
+
+static void nw_portrait_behind(const float at[2], const float d[3], const NwPortraitView *view, float far,
+                               float out[3])
+{
+    static const float dark[3] = { 0.20f, 0.22f, 0.27f }, light[3] = { 0.95f, 0.98f, 1.02f };
+    const float x = at[0] + nw_portrait_dot(d, view->r) * far, y = at[1] - nw_portrait_dot(d, view->u) * far;
+    const float t = SDL_clamp(0.5f + 0.9f * sinf((x + y) * 1.4f * SDL_PI_F), 0.0f, 1.0f);
+    for (int i = 0; i < 3; i++) {
+        out[i] = nw_portrait_mix(dark[i], light[i], t);
+    }
+}
+
+static void nw_portrait_knee(float c[3])
+{
+    const float over = SDL_max(c[0] - 1.0f, 0.0f) + SDL_max(c[1] - 1.0f, 0.0f) + SDL_max(c[2] - 1.0f, 0.0f);
+    for (int i = 0; i < 3; i++) {
+        c[i] = (c[i] + over * 0.25f) * 0.82f;
+        c[i] = c[i] > 0.85f ? 0.85f + 0.15f * (1.0f - expf(-(c[i] - 0.85f) * 4.0f)) : c[i];
+    }
+}
+
+static void nw_portrait_metal(const float t[3], const float n[3], const float v[3], const float at[2],
+                              const NwPortraitView *view, float out[3])
+{
+    static const float tier[3][3] = { { 0.92f, 0.92f, 0.95f }, { 1.0f, 0.78f, 0.12f }, { 0.13f, 0.36f, 1.0f } };
+    const int k = t[1] > 0.95f && t[2] > 0.95f ? 0 : t[0] > 0.95f && t[2] < 0.3f ? 1 : 2;
+    const float turn = powf(1.0f - SDL_clamp(nw_portrait_dot(n, v), 0.0f, 1.0f), 5.0f);
+    float r[3], room[3], around[3];
+    nw_portrait_mirror(r, v, n);
+    nw_portrait_studio(r, view, room);
+    nw_portrait_behind(at, r, view, 0.9f, around);
+    const float light = nw_portrait_grey(room) * 1.2f + nw_portrait_grey(around) * 0.35f;
+    for (int i = 0; i < 3; i++) {
+        const float f0 = tier[k][i];
+        out[i] = nw_portrait_mix(f0, nw_portrait_mix(1.0f, f0, k ? 0.65f : 0.0f), turn) * light;
+        out[i] += k ? 0.0f : f0 * around[i] * 0.12f;
+    }
+    if (k) {
+        const float grey = nw_portrait_grey(out);
+        for (int i = 0; i < 3; i++) {
+            out[i] = SDL_max(nw_portrait_mix(grey, out[i], k == 1 ? 1.2f : 1.45f), 0.0f) * 1.15f;
+        }
+        const float top = SDL_max(out[0], SDL_max(out[1], out[2]));
+        for (int i = 0; top > 1.0f && i < 3; i++) {
+            out[i] = nw_portrait_mix(out[i], out[i] / top, 0.7f);
+        }
+    }
+}
+
+static void nw_portrait_gem(NwGemKind kind, const float t[3], const float face[3], const float n[3], const float v[3],
+                            const float at[2], const NwPortraitView *view, float out[3])
+{
+    static const float white[3] = { 1.0f, 0.985f, 0.96f };
+    const bool clear = kind == NW_GEM_CLEAR;
+    const float nv = SDL_clamp(nw_portrait_dot(face, v), 0.0f, 1.0f), f0 = clear ? 0.17f : 0.09f;
+    const float f = f0 + (1.0f - f0) * powf(1.0f - nv, 5.0f), grey = nw_portrait_grey(t);
+    const float cut = sinf(floorf(face[0] * 7.0f + 0.5f) * 12.9898f + floorf(face[1] * 7.0f + 0.5f) * 78.233f +
+                           floorf(face[2] * 7.0f + 0.5f) * 37.719f) * 43758.5453f;
+    const float facet = (cut - floorf(cut) - 0.5f) * 0.6f;
+    float tint[3], in[3], r[3], b[3] = { facet - face[0], facet - fabsf(face[1]) - 0.6f, facet - face[2] };
+    float inner[3], refl[3], around[3], through[3], neg[3];
+    for (int i = 0; i < 3; i++) {
+        tint[i] = clear ? white[i] : SDL_clamp(nw_portrait_mix(grey, t[i], 1.25f), 0.0f, 1.0f);
+    }
+    const float top = clear ? 1.0f : SDL_max(SDL_max(tint[0], tint[1]), SDL_max(tint[2], 0.05f));
+    nw_portrait_norm(b);
+    nw_portrait_bend(in, v, n, 1.0f / 1.6f);
+    for (int i = 0; i < 3; i++) {
+        tint[i] /= top;
+        neg[i] = -in[i];
+    }
+    nw_portrait_mirror(r, neg, b);
+    nw_portrait_studio(r, view, inner);
+    nw_portrait_mirror(r, v, n);
+    nw_portrait_studio(r, view, refl);
+    nw_portrait_behind(at, r, view, 0.6f, around);
+    nw_portrait_bend(in, v, face, 1.0f / 1.52f);
+    nw_portrait_behind(at, in, view, 0.8f, through);
+    const float seen = nw_portrait_grey(through), gain = 1.0f + facet * (clear ? 1.6f : 1.0f);
+    for (int i = 0; i < 3; i++) {
+        const float deep = nw_portrait_mix(1.0f, tint[i], clear ? 0.85f - 0.25f * nv : 1.0f - 0.15f * nv);
+        const float body = clear ? (through[i] * 0.95f + inner[i] * 0.4f) * deep
+                                 : tint[i] * seen * 1.8f + through[i] * deep * 0.25f + inner[i] * tint[i] * 0.28f +
+                                       tint[i] * 0.16f;
+        out[i] = nw_portrait_mix(body * gain, nw_portrait_mix(refl[i], around[i] * 1.3f, 0.2f), f) + refl[i] * 0.04f;
+    }
+}
+
+static void nw_portrait_jewel(const NwGemInfo *g, const float face[3], const float smooth[3], const float dome[3],
+                              const float v[3], const float at[2], const NwPortraitView *view, float out[3])
+{
+    const float top = SDL_max(SDL_max(g->tint[0], g->tint[1]), SDL_max(g->tint[2], 0.05f));
+    const float t[3] = { g->tint[0] / top, g->tint[1] / top, g->tint[2] / top };
+    const bool metal = g->role == NW_GEM_METAL;
+    float n[3];
+    for (int i = 0; i < 3; i++) {
+        n[i] = metal ? nw_portrait_mix(face[i], smooth[i], 0.8f) + dome[i] * 0.15f : face[i] + dome[i] * 0.28f;
+    }
+    nw_portrait_norm(n);
+    if (metal) {
+        nw_portrait_metal(t, n, v, at, view, out);
+    } else {
+        nw_portrait_gem((NwGemKind)g->kind, t, face, n, v, at, view, out);
+    }
+    nw_portrait_knee(out);
+}
+
 static bool nw_portrait_raster(const NwPortraitMesh *m, const NwPortraitLook *look, int size, float *rgba)
 {
     NwPortraitView view;
@@ -232,6 +409,10 @@ static bool nw_portrait_raster(const NwPortraitMesh *m, const NwPortraitLook *lo
         const NwPortraitSurface *s = &m->surf[x[3]];
         const NwPortraitVert *va = &m->v[x[0]], *vb = &m->v[x[1]], *vc = &m->v[x[2]];
         const float *na = nrm[x[0]], *nb = nrm[x[1]], *nc = nrm[x[2]];
+        const bool jewel = s->gem.role == NW_GEM_BODY || s->gem.role == NW_GEM_METAL;
+        float face[3];
+        nw_portrait_facing(face, va->p, vb->p, vc->p, view.eye);
+        nw_portrait_norm(face);
         int bx0 = SDL_max((int)floorf(SDL_min(a[0], SDL_min(b[0], c[0]))), 0);
         int bx1 = SDL_min((int)ceilf(SDL_max(a[0], SDL_max(b[0], c[0]))), size - 1);
         int by0 = SDL_max((int)floorf(SDL_min(a[1], SDL_min(b[1], c[1]))), 0);
@@ -264,7 +445,20 @@ static bool nw_portrait_raster(const NwPortraitMesh *m, const NwPortraitLook *lo
                 nw_portrait_norm(n);
                 *zb = z;
                 float *o = &rgba[(py * size + px) * 4];
-                nw_portrait_shade(look, albedo, n, &view, o);
+                if (jewel) {
+                    float at[2] = { qx / (float)size, qy / (float)size }, to[3], away[3];
+                    for (int i = 0; i < 3; i++) {
+                        const float p = p0 * va->p[i] + p1 * vb->p[i] + p2 * vc->p[i];
+                        to[i] = view.eye[i] - p;
+                        away[i] = p - view.mid[i];
+                    }
+                    nw_portrait_norm(to);
+                    nw_portrait_norm(away);
+                    nw_portrait_jewel(&s->gem, face, n, away, to, at, &view, o);
+                    o[3] = 1.0f;
+                    continue;
+                }
+                nw_portrait_shade(look, albedo, look->flat ? face : n, &view, o);
                 o[3] = 1.0f;
             }
         }

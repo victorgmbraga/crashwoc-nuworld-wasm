@@ -100,6 +100,8 @@ static struct {
     int frames;
 } nw_vehicle_hint = { -1, 0 };
 
+static SDL_AtomicInt nw_vehicle_hint_centre;
+
 static int nw_vehicle_hints_find(int ride)
 {
     for (int i = 0; i < (int)SDL_arraysize(nw_vehicle_hints); i++) {
@@ -201,16 +203,23 @@ void nw_vehicle_hints_draw(void)
     f32 size = SDL_min(NW_VEHICLE_HINT_SIZE, NW_VEHICLE_HINT_WIDTH / (w * 0.1f));
     f32 t = SDL_min(frames, total - 1 - frames) / (f32)(NW_HZ(50, 60) / 4);
     t = SDL_clamp(t, 0.0f, 1.0f);
-    f32 x = NW_VEHICLE_HINT_RIGHT + (1.0f - t * t * (3.0f - 2.0f * t)) * (w * size * 0.1f + 0.1f);
+    bool centre = SDL_GetAtomicInt(&nw_vehicle_hint_centre) != 0;
+    f32 wide = w * size * 0.1f, away = 1.0f - t * t * (3.0f - 2.0f * t);
+    f32 x = centre ? away * (wide * 0.5f + 1.1f) : NW_VEHICLE_HINT_RIGHT + away * (wide + 0.1f);
     f32 y = NW_VEHICLE_HINT_BOTTOM;
     for (int i = n - 1; i >= 0; i--) {
         f32 k = nw_vehicle_hints_scale(lines[i]), s = size * k;
-        Text3D(lines[i], x, y, 1.0f, s, s, s, 8, k < 1.0f ? 2 : 0);
+        Text3D(lines[i], x, y, 1.0f, s, s, s, centre ? 0 : 8, k < 1.0f ? 2 : 0);
         if (i) {
             y += NW_VEHICLE_HINT_STEP * (k + nw_vehicle_hints_scale(lines[i - 1])) * 0.5f;
         }
     }
     nw_subtitles_hud_line(y);
+}
+
+void nw_vehicle_hints_centre(bool centre)
+{
+    SDL_SetAtomicInt(&nw_vehicle_hint_centre, centre);
 }
 
 void nw_vehicle_hints_reset(void)

@@ -30,6 +30,8 @@ int nw_level_index(const char *name);
 /* --level: LData indices or file names, comma-separated ("intro" first is NEW GAME); false when the disc lacks one. */
 bool nw_level_start(const char *names);
 int nw_level_final(void);
+void nw_level_resume(int save);
+int nw_level_resuming(void);
 int nw_level_arrival(void);
 /* Loaded, faded in, its arrival cut skipped. */
 bool nw_level_arrived(void);

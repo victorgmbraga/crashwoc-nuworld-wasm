@@ -28,6 +28,8 @@ typedef struct NwHubGemData {
     float wall_open[4];
     float wall_add[32];
     int wall_points;
+    int path_gems, gates_open;
+    float gate_range;
 } NwHubGemData;
 
 bool nw_hubgem_parse(NwHubGemData *d, const char *text, size_t size);
@@ -36,6 +38,7 @@ bool nw_hubgem_owned(const NwHubGemData *d);
 bool nw_hubgem_seen(const NwHubGemData *d);
 bool nw_hubgem_due(const NwHubGemData *d);
 bool nw_hubgem_idle(const NwHubGemData *d);
+bool nw_hubgem_out(void);
 void nw_hubgem_aim(const float pos[3], const float look[3], int *xrot, int *yrot);
 
 void nw_hubgem_level(void);
@@ -43,6 +46,7 @@ bool nw_hubgem_tick(void);
 bool nw_hubgem_camera(struct cammtx_s *cam);
 void nw_hubgem_collide(struct obj_s *obj);
 void nw_hubgem_walls(void);
+void nw_hubgem_fences(void);
 void nw_hubgem_draw(void);
 void nw_hubgem_message(void);
 void nw_hubgem_close(void);

@@ -13,6 +13,7 @@
 #include "game/gametypes.h"
 #include "game/main.retail.h"
 #include "gameplay/gameplay.h"
+#include "gameplay/lowerscreen.h"
 #include "nu3d/nugscn.h"
 #include "nu_port.h"
 #include "numath/numtx.h"
@@ -460,6 +461,7 @@ void MiniGameReset(void)
     if (nw_mg.mode != NW_MG_NONE) {
         mg_reset();
     }
+    nw_lowerscreen_leave();
 }
 
 void MiniGame(struct nuvec_s *pos)

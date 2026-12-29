@@ -36,6 +36,17 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "NUWORLD_FUZZ": "ON", "NUWORLD_SANITIZE": "ON" }
     },
     {
+      "name": "android",
+      "displayName": "Release for Android (clang, NDK sysroot)",
+      "inherits": "release",
+      "toolchainFile": "${sourceDir}/cmake/android.cmake",
+      "cacheVariables": {
+        "NUWORLD_TESTS": "OFF",
+        "CMAKE_C_VISIBILITY_PRESET": "hidden",
+        "CMAKE_CXX_VISIBILITY_PRESET": "hidden"
+      }
+    },
+    {
       "name": "msvc-base",
       "hidden": true,
       "inherits": "base",
@@ -83,6 +94,7 @@
     { "name": "release", "configurePreset": "release" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "fuzz", "configurePreset": "fuzz" },
+    { "name": "android", "configurePreset": "android" },
     { "name": "msvc-debug", "configurePreset": "msvc-debug" },
     { "name": "msvc-release", "configurePreset": "msvc-release" },
     { "name": "web-debug", "configurePreset": "web-debug" },

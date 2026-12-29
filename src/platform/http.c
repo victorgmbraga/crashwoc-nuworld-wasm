@@ -146,6 +146,64 @@ static bool nw_http_fetch(const char *url, const char *agent, int timeout_ms, Nw
     SDL_free(wagent);
     return ok;
 }
+#elif defined(__ANDROID__)
+#include <jni.h>
+
+#define NW_HTTP_PART 16384
+
+JNIEXPORT jboolean JNICALL Java_com_crashwoc_nuworld_NuWorldActivity_fetched(JNIEnv *env, jclass cls, jlong body,
+                                                                             jbyteArray part, jint size, jlong total)
+{
+    (void)cls;
+    NwHttpBody *b = (NwHttpBody *)(intptr_t)body;
+    jbyte data[NW_HTTP_PART];
+    if (size > NW_HTTP_PART) {
+        return SDL_SetError("a part of %d bytes", (int)size);
+    }
+    b->total = total > 0 ? (uint64_t)total : 0;
+    (*env)->GetByteArrayRegion(env, part, 0, size, data);
+    return nw_http_append(b, data, (size_t)size);
+}
+
+static bool nw_http_thrown(JNIEnv *env)
+{
+    jthrowable thrown = (*env)->ExceptionOccurred(env);
+    if (!thrown) {
+        return false;
+    }
+    (*env)->ExceptionClear(env);
+    jmethodID name = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, thrown), "toString", "()Ljava/lang/String;");
+    jstring text = (*env)->CallObjectMethod(env, thrown, name);
+    const char *why = text ? (*env)->GetStringUTFChars(env, text, NULL) : NULL;
+    (*env)->ExceptionClear(env);
+    SDL_SetError("%s", why ? why : "the request failed");
+    if (why) {
+        (*env)->ReleaseStringUTFChars(env, text, why);
+    }
+    return true;
+}
+
+static bool nw_http_fetch(const char *url, const char *agent, int timeout_ms, NwHttpBody *body, int *status)
+{
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    if (!env || (*env)->PushLocalFrame(env, 16) != 0) {
+        return SDL_SetError("no Java");
+    }
+    bool ok = false;
+    jobject activity = SDL_GetAndroidActivity();
+    if (activity) {
+        jclass cls = (*env)->GetObjectClass(env, activity);
+        jmethodID fetch = (*env)->GetStaticMethodID(env, cls, "fetch", "(Ljava/lang/String;Ljava/lang/String;IZJ)I");
+        if (fetch) {
+            *status = (*env)->CallStaticIntMethod(env, cls, fetch, (*env)->NewStringUTF(env, url),
+                                                  (*env)->NewStringUTF(env, agent), (jint)timeout_ms,
+                                                  (jboolean)(body->file != NULL), (jlong)(intptr_t)body);
+        }
+        ok = !nw_http_thrown(env) && *status > 0;
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return ok;
+}
 #else
 /* libcurl's numbers are part of its stable ABI, so building needs no curl headers. */
 enum {
@@ -232,7 +290,11 @@ static bool nw_http_curl(const NwCurl *c, const char *url, const char *agent, in
 
 static bool nw_http_fetch(const char *url, const char *agent, int timeout_ms, NwHttpBody *body, int *status)
 {
+#ifdef __APPLE__
+    static const char *const names[] = { "/usr/lib/libcurl.4.dylib" };
+#else
     static const char *const names[] = { "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so" };
+#endif
     static SDL_SharedObject *lib; /* kept: curl's resolver thread can outlive a timed-out request */
     for (size_t i = 0; i < SDL_arraysize(names) && !lib; i++) {
         lib = SDL_LoadObject(names[i]);

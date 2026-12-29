@@ -5,14 +5,14 @@
 <h1 align="center">CrashWOC: NuWorld</h1>
 
 <p align="center">
-  A native PC port of <i>Crash Bandicoot: The Wrath of Cortex</i> (PS2)
+  A native port of <i>Crash Bandicoot: The Wrath of Cortex</i> (PS2) for Windows, Linux, macOS and Android
 </p>
 
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="#first-startup">First startup</a> ·
   <a href="#settings">Settings</a> ·
-  <a href="#movement-beta">Movement Beta</a> ·
+  <a href="#movement-profiles">Movement profiles</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="#building">Building</a> ·
   <a href="https://discord.gg/kmCPpW4KvJ">Discord</a> ·
@@ -23,15 +23,15 @@
   <a href="https://github.com/denzi-gh/crashwoc-nuworld/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdenzi.dev%2Fapi%2Fdownloads%2Fdenzi-gh%2Fcrashwoc-nuworld&style=flat-square" alt="downloads"></a>
   <a href="https://github.com/denzi-gh/crashwoc-nuworld/stargazers"><img src="https://img.shields.io/github/stars/denzi-gh/crashwoc-nuworld?style=flat-square&color=0084ff" alt="stars"></a>
   <a href="https://github.com/denzi-gh/crashwoc-nuworld/releases/latest"><img src="https://img.shields.io/github/v/release/denzi-gh/crashwoc-nuworld?style=flat-square&label=release" alt="release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0084ff?style=flat-square" alt="platform">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-0084ff?style=flat-square" alt="platform">
   <a href="https://discord.gg/kmCPpW4KvJ"><img src="https://img.shields.io/badge/discord-join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="discord"></a>
 </p>
 
 ---
 
-NuWorld is not an emulator or a static recomp. It runs the game's own code, rebuilt from the
-[decompilation](https://github.com/denzi-gh/crashwoc-decomp-ps2), natively on PC. It contains no game data: you
-need your own copy of the game.
+NuWorld is not an emulator or a static recomp. It runs the game's own code natively, rebuilt from the
+[decompilation](https://github.com/denzi-gh/crashwoc-decomp-ps2). It contains no game data: you need your own copy
+of the game.
 
 | Region | Release | Version | Serial |
 |---|---|---|---|
@@ -44,9 +44,11 @@ need your own copy of the game.
 
 - N. Hanced Movement for Crash, Coco and every vehicle, tunable in the game, or the original movement; profiles to
   save and share your tuning
+- Native pause menu, options and level select in six languages
 - 60 Hz on every disc, any aspect ratio, frame interpolation, draw distance up to 400 %
 - Window, fullscreen and borderless, resolution scale, MSAA, enhanced gems and relics
 - Remappable gamepad and keyboard, rumble, button prompts
+- Touch controls on Android, second screen on the AYN Thor
 - Autosave next to 100 manual slots, readable saves, import from and export to PCSX2 memory cards
 - Air indicator, boss health, camera stability, longer time trial names, the loading minigame in the hub
 
@@ -58,14 +60,20 @@ Get the latest build from [Releases](https://github.com/denzi-gh/crashwoc-nuworl
 |---|---|---|
 | Windows (x64) | `CrashWOC-NuWorld-v…-windows-x64.zip` | `NuWorld.exe` |
 | Linux (x86_64) | `CrashWOC-NuWorld-v…-linux-x86_64.tar.gz` | `./NuWorld` |
+| macOS (Apple Silicon) | `CrashWOC-NuWorld-v…-macos-arm64.dmg` | `NuWorld.app` in *Applications* |
+| Android (ARM64) | `CrashWOC-NuWorld-v…-android-arm64.apk` | `NuWorld` |
 
 - Windows: the exe is not signed, so Windows may warn about an unrecognised app: *More info*, then *Run anyway*.
 - Linux: needs glibc 2.35 or newer (Ubuntu 22.04 or later) and OpenGL 3.3.
+- macOS: needs macOS 14 or newer. Open the `.dmg` and drag NuWorld onto *Applications*; started from the disk image
+  it cannot update itself (the `.zip` is the same app, for the updater). The app is not notarized, so macOS blocks its
+  first start: *System Settings > Privacy & Security*, then *Open Anyway*.
+- Android: needs Android 10 or newer and OpenGL ES 3.2. Allow installs from your browser or file manager when asked.
 
 ## First startup
 
-On the first start NuWorld asks for your disc image (`.iso`, or `.bin`/`.cue`), checks it and imports it. After that
-the game starts right away.
+On the first start NuWorld asks for your disc image (`.iso`, or `.bin`/`.cue`; on Android `.iso` or `.bin`), checks it
+and imports it. After that the game starts right away.
 
 ### Data folder
 
@@ -75,8 +83,12 @@ Settings (`settings.toml`), saves, screenshots and the log (`nuworld.log`) are k
 |---|---|
 | Windows | `%APPDATA%\crashwoc-nuworld\` |
 | Linux | `~/.local/share/crashwoc-nuworld/` (`$XDG_DATA_HOME`) |
+| macOS | `~/Library/Application Support/crashwoc-nuworld/` |
+| Android | *NuWorld* in the Files app |
 
 ## Settings
+
+Video, audio, controls and gameplay are in the pause menu under *Options*.
 
 | Key | |
 |---|---|
@@ -86,12 +98,11 @@ Settings (`settings.toml`), saves, screenshots and the log (`nuworld.log`) are k
 | F12 | Screenshot |
 | Ctrl+V | Apply a copied movement profile |
 
+On a Mac keyboard hold fn for the F keys. macOS keeps F11 for itself: Ctrl+Cmd+F toggles fullscreen. Cmd+V works too.
+
 Changes are saved to `settings.toml`.
 
-> [!NOTE]
-> The settings menu is a debug menu. Proper in-game settings screens come with v1.0.
-
-## Movement Beta
+### Movement profiles
 
 Tune your movement and share it as a profile: F1 > N. Hanced Movement > Profiles.
 
@@ -111,10 +122,9 @@ Tune your movement and share it as a profile: F1 > N. Hanced Movement > Profiles
 
 ## Feedback
 
-Found a bug, or something about the movement feels wrong? Open an issue with one of the
-[forms](https://github.com/denzi-gh/crashwoc-nuworld/issues/new/choose) (Beta Feedback, Bug report, Crash / freeze, ...).
-In the game, F1 > Help opens them and copies your system info for the report. Updates are posted on
-[Discord](https://discord.gg/kmCPpW4KvJ).
+Report bugs and suggest features with one of the
+[forms](https://github.com/denzi-gh/crashwoc-nuworld/issues/new/choose). In the game, F1 > Help opens them and copies
+your system info for the report. Updates are posted on [Discord](https://discord.gg/kmCPpW4KvJ).
 
 ## Contributing
 

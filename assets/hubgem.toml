@@ -48,3 +48,8 @@ colour = 3
 [walls]
 open_milli = [-4500, -800, -3500, 800]
 add_milli = [-4579, -912, -6800, -912, -6800, 912, -4579, 912]
+
+[path]
+gems = 0x1F
+gates_open = 0
+gate_range_milli = 3200

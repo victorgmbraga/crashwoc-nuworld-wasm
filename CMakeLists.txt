@@ -2,10 +2,14 @@ cmake_minimum_required(VERSION 3.25)
 if(POLICY CMP0168)
   cmake_policy(SET CMP0168 NEW)
 endif()
-project(crashwoc-nuworld VERSION 0.11.3 LANGUAGES C CXX)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Oldest macOS")
+  set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "Processor")
+endif()
+project(crashwoc-nuworld VERSION 0.12.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
-  message(WARNING "${PROJECT_NAME} is built and tested with Clang (clang on Linux, CLANG64 on Windows).")
+  message(WARNING "${PROJECT_NAME} is built and tested with Clang (clang on Linux and macOS, CLANG64 on Windows).")
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -106,7 +110,7 @@ target_include_directories(nuworld_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${img
 target_compile_definitions(nuworld_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS
   $<$<BOOL:${EMSCRIPTEN}>:IMGUI_IMPL_OPENGL_ES3>)
 target_compile_options(nuworld_imgui PRIVATE -fno-exceptions -fno-rtti)
-target_link_libraries(nuworld_imgui PUBLIC SDL3::SDL3 ${CMAKE_DL_LIBS})
+target_link_libraries(nuworld_imgui PUBLIC SDL3::SDL3 ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Android>:GLESv3>)
 
 # build/gen/<name>.c defines <name>[] and <name>_size.
 function(nw_embed target name file)
@@ -139,7 +143,7 @@ function(nw_symbols target)
     VERBATIM)
 endfunction()
 
-add_executable(crashwoc-nuworld
+set(nw_app_sources
   src/main.c
   src/platform/audio.c
   $<IF:$<BOOL:${EMSCRIPTEN}>,src/web/crash.c,src/platform/crash.c>
@@ -154,14 +158,20 @@ add_executable(crashwoc-nuworld
   $<$<BOOL:${NUWORLD_GL21}>:src/gfx/share21.c>
   $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>
   src/frontend/debug.cpp
+  src/frontend/touchpaint.cpp
   src/frontend/help.c
   src/frontend/ui.cpp
   src/frontend/wizard.cpp)
-set_target_properties(crashwoc-nuworld PROPERTIES OUTPUT_NAME NuWorld)
+if(ANDROID)
+  add_library(crashwoc-nuworld SHARED ${nw_app_sources})
+  set_target_properties(crashwoc-nuworld PROPERTIES OUTPUT_NAME main)
+else()
+  add_executable(crashwoc-nuworld ${nw_app_sources})
+  set_target_properties(crashwoc-nuworld PROPERTIES OUTPUT_NAME NuWorld)
+endif()
 add_library(nuworld_fonts STATIC)
 nw_embed(nuworld_fonts nw_font_regular ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/AtkinsonHyperlegible-Regular.ttf)
 nw_embed(nuworld_fonts nw_font_bold ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/AtkinsonHyperlegible-Bold.ttf)
-nw_embed(crashwoc-nuworld nw_beta_menu_png ${CMAKE_CURRENT_SOURCE_DIR}/assets/wizard/beta-menu.png)
 # Window icon: the exe's icon resource on Windows (SDL takes the first one), a PNG set at runtime elsewhere.
 if(WIN32)
   set(NW_RC_ICON ${CMAKE_CURRENT_SOURCE_DIR}/assets/branding/nuworld.ico)
@@ -173,7 +183,7 @@ if(WIN32)
   # No console window; --console opens one (src/platform/log.c).
   set_target_properties(crashwoc-nuworld PROPERTIES WIN32_EXECUTABLE ON)
   target_link_libraries(crashwoc-nuworld PRIVATE ole32 shell32)
-else()
+elseif(NOT APPLE AND NOT ANDROID)
   nw_embed(crashwoc-nuworld nw_icon_png ${CMAKE_CURRENT_SOURCE_DIR}/assets/branding/nuworld-icon-256.png)
 endif()
 
@@ -214,12 +224,13 @@ add_library(nuworld_port STATIC
 add_dependencies(nuworld_port nuworld_buildid)
 target_include_directories(nuworld_port PUBLIC src)
 target_compile_options(nuworld_port PRIVATE -Wall -Wextra)
-target_link_libraries(nuworld_port PUBLIC SDL3::SDL3)
+target_link_libraries(nuworld_port PUBLIC nuworld_vfs SDL3::SDL3)
 if(WIN32)
   target_link_libraries(nuworld_port PUBLIC winhttp)
 endif()
 
 set(NW_VFS_SOURCES
+  src/platform/launcher.c
   src/platform/paths.c
   src/vfs/canon.c
   src/vfs/dat.c
@@ -259,9 +270,11 @@ add_library(nuworld_gfx STATIC
   src/gfx/gem.c
   src/gfx/gsc.c
   src/gfx/interp.c
+  src/gfx/lowerview.c
   src/gfx/mtl.c
   src/gfx/packet.c
   src/gfx/portrait.c
+  src/gfx/softpaint.c
   src/gfx/tex.c
   src/gfx/vif.c
   src/gfx/vu1init.c)
@@ -295,6 +308,7 @@ add_library(nuworld_menus STATIC
   src/menus/levels.c
   src/menus/link.c
   src/menus/list.c
+  src/menus/lower.c
   src/menus/menu.c
   src/menus/options.c
   src/menus/paint.c
@@ -304,7 +318,8 @@ add_library(nuworld_menus STATIC
   src/menus/registry.c
   src/menus/rowtext.c
   src/menus/words.c
-  src/platform/controls.c)
+  src/platform/controls.c
+  src/platform/touch.c)
 target_include_directories(nuworld_menus PUBLIC src)
 target_compile_options(nuworld_menus PRIVATE -Wall -Wextra)
 target_link_libraries(nuworld_menus PUBLIC SDL3::SDL3)
@@ -337,18 +352,22 @@ target_link_libraries(nuworld_updater_deps PUBLIC nuworld_miniz)
 
 add_library(nuworld_updater STATIC
   src/updater/apply.c
+  src/updater/appupdate.c
   src/updater/archive.c
   src/updater/job.c)
 target_include_directories(nuworld_updater PUBLIC src)
 target_compile_options(nuworld_updater PRIVATE -Wall -Wextra)
 target_link_libraries(nuworld_updater PUBLIC nuworld_updater_deps nuworld_port nuworld_save nuworld_vfs)
 
-add_executable(nuworld-updater src/updater/main.cpp src/frontend/ui.cpp src/gfx/gl.c
-  $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>)
-set_target_properties(nuworld-updater PROPERTIES OUTPUT_NAME NuWorldUpdater)
-target_include_directories(nuworld-updater PRIVATE src)
-target_compile_options(nuworld-updater PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
-target_link_libraries(nuworld-updater PRIVATE nuworld_updater nuworld_imgui nuworld_fonts SDL3::SDL3)
+if(NOT ANDROID)
+  add_executable(nuworld-updater src/updater/main.cpp src/frontend/ui.cpp src/gfx/gl.c
+    $<$<BOOL:${NUWORLD_GL21}>:src/web/glcache.c>)
+  set_target_properties(nuworld-updater PROPERTIES OUTPUT_NAME NuWorldUpdater)
+  target_include_directories(nuworld-updater PRIVATE src)
+  target_compile_options(nuworld-updater PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+  target_link_libraries(nuworld-updater PRIVATE nuworld_updater nuworld_imgui nuworld_fonts SDL3::SDL3)
+  add_dependencies(crashwoc-nuworld nuworld-updater)
+endif()
 if(WIN32)
   set(NW_RC_NAME NuWorldUpdater)
   set(NW_RC_DESCRIPTION "CrashWOC: NuWorld Updater")
@@ -359,7 +378,6 @@ endif()
 if(MINGW)
   target_link_options(nuworld-updater PRIVATE -static-libstdc++)
 endif()
-add_dependencies(crashwoc-nuworld nuworld-updater)
 endif()
 
 if(NUWORLD_TESTS)
@@ -412,6 +430,11 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_menus PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_menus PRIVATE nuworld_menus nuworld_frontend)
   add_test(NAME menus COMMAND nuworld_test_menus ${CMAKE_CURRENT_SOURCE_DIR}/src/menus)
+  add_executable(nuworld_test_lower tests/c/test_lower.c)
+  target_compile_options(nuworld_test_lower PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_lower PRIVATE nuworld_gfx nuworld_menus nuworld_port)
+  add_test(NAME lower COMMAND nuworld_test_lower)
+
   if(NOT EMSCRIPTEN) # no local sockets in a browser
   add_executable(nuworld_test_discord tests/c/test_discord.c)
   target_compile_options(nuworld_test_discord PRIVATE -Wall -Wextra)
@@ -426,6 +449,10 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_prompts PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_prompts PRIVATE nuworld_frontend)
   add_test(NAME prompts COMMAND nuworld_test_prompts)
+  add_executable(nuworld_test_touch tests/c/test_touch.c)
+  target_compile_options(nuworld_test_touch PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_touch PRIVATE nuworld_menus)
+  add_test(NAME touch COMMAND nuworld_test_touch)
   add_executable(nuworld_test_update tests/c/test_update.c)
   target_compile_options(nuworld_test_update PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_update PRIVATE nuworld_port)
@@ -435,6 +462,10 @@ if(NUWORLD_TESTS)
   target_compile_options(nuworld_test_updater PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_updater PRIVATE nuworld_updater)
   add_test(NAME updater COMMAND nuworld_test_updater ${CMAKE_CURRENT_BINARY_DIR}/test-updater)
+  add_executable(nuworld_test_appupdate tests/c/test_appupdate.c)
+  target_compile_options(nuworld_test_appupdate PRIVATE -Wall -Wextra)
+  target_link_libraries(nuworld_test_appupdate PRIVATE nuworld_updater)
+  add_test(NAME appupdate COMMAND nuworld_test_appupdate ${CMAKE_CURRENT_BINARY_DIR}/test-appupdate)
   add_executable(nuworld_test_log tests/c/test_log.c src/platform/crash.c src/platform/log.c)
   target_compile_options(nuworld_test_log PRIVATE -Wall -Wextra)
   target_link_libraries(nuworld_test_log PRIVATE nuworld_port ${CMAKE_DL_LIBS})
@@ -457,6 +488,11 @@ if(NUWORLD_TESTS)
         COMMAND crashwoc-nuworld --crash-test segv --data-dir ${CMAKE_CURRENT_BINARY_DIR}/test-crash)
       set_tests_properties(crash-segv PROPERTIES PASS_REGULAR_EXPRESSION
         "${nw_crash_segv}${nw_crash_state}${nw_crash_last}")
+      if(NOT WIN32)
+        add_test(NAME crash-trap COMMAND crashwoc-nuworld --crash-test trap)
+        set_tests_properties(crash-trap PROPERTIES PASS_REGULAR_EXPRESSION
+          "CRASH: trap[^\n]* on thread main.*stack:.*nw_crash_test\\+.*${nw_crash_state}${nw_crash_last}")
+      endif()
     endif()
     add_test(NAME crash-abort COMMAND crashwoc-nuworld --crash-test abort)
     set_tests_properties(crash-abort PROPERTIES PASS_REGULAR_EXPRESSION

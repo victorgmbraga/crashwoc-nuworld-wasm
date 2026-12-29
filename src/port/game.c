@@ -18,6 +18,9 @@ static struct {
     SDL_Thread *thread;
     NwGameState state; /* under lock */
     SDL_AtomicInt stop;
+    SDL_AtomicInt hold;
+    bool held;
+    void (*on_hold)(void);
     SDL_AtomicInt swaps;
     NwGameEntry entry;
     int argc;
@@ -163,7 +166,7 @@ void nw_game_spend_us(uint64_t us)
 
 uint64_t nw_game_time_ns(void)
 {
-    return nw_game.clock.mode == NW_CLOCK_STEPPED ? nw_game_us() * 1000 : SDL_GetTicksNS();
+    return nw_game.clock.mode == NW_CLOCK_STEPPED ? nw_game_us() * 1000 : nw_clock_ns(&nw_game.clock);
 }
 
 uint64_t nw_game_wait_edge(uint64_t seen, int32_t timeout_ms)
@@ -184,6 +187,9 @@ uint64_t nw_game_swaps(void)
 void nw_game_request_stop(void)
 {
     SDL_SetAtomicInt(&nw_game.stop, 1);
+    SDL_LockMutex(nw_game.lock);
+    SDL_BroadcastCondition(nw_game.cond);
+    SDL_UnlockMutex(nw_game.lock);
     nw_clock_wake(&nw_game.clock);
 }
 
@@ -204,22 +210,68 @@ NwGameState nw_game_stop(uint32_t timeout_ms)
     return state;
 }
 
+void nw_game_on_hold(void (*fn)(void))
+{
+    nw_game.on_hold = fn;
+}
+
+bool nw_game_hold(uint32_t timeout_ms)
+{
+    SDL_SetAtomicInt(&nw_game.hold, 1);
+    nw_clock_hold(&nw_game.clock, true);
+    SDL_LockMutex(nw_game.lock);
+    uint64_t start = SDL_GetTicks(), spent = 0;
+    while (nw_game.state == NW_GAME_RUNNING && !nw_game.held && spent < timeout_ms) {
+        SDL_WaitConditionTimeout(nw_game.cond, nw_game.lock, (Sint32)SDL_min(timeout_ms - spent, 50));
+        nw_clock_wake(&nw_game.clock);
+        spent = SDL_GetTicks() - start;
+    }
+    bool held = nw_game.held;
+    SDL_UnlockMutex(nw_game.lock);
+    return held;
+}
+
+void nw_game_release(void)
+{
+    SDL_LockMutex(nw_game.lock);
+    SDL_SetAtomicInt(&nw_game.hold, 0);
+    SDL_BroadcastCondition(nw_game.cond);
+    SDL_UnlockMutex(nw_game.lock);
+    nw_clock_hold(&nw_game.clock, false);
+}
+
 const char *nw_game_error(void)
 {
     return nw_game.error;
 }
 
-uint64_t nw_game_yield(bool wait_edge)
+static void nw_game_obey(void)
 {
+    if (SDL_GetAtomicInt(&nw_game.hold) && !SDL_GetAtomicInt(&nw_game.stop)) {
+        if (nw_game.on_hold) {
+            nw_game.on_hold();
+        }
+        SDL_LockMutex(nw_game.lock);
+        nw_game.held = true;
+        SDL_BroadcastCondition(nw_game.cond);
+        while (SDL_GetAtomicInt(&nw_game.hold) && !SDL_GetAtomicInt(&nw_game.stop)) {
+            SDL_WaitCondition(nw_game.cond, nw_game.lock);
+        }
+        nw_game.held = false;
+        SDL_UnlockMutex(nw_game.lock);
+    }
     if (SDL_GetAtomicInt(&nw_game.stop)) {
         nw_game_park(NW_GAME_PARKED);
     }
+}
+
+uint64_t nw_game_yield(bool wait_edge)
+{
+    nw_game_obey();
     uint64_t edges = nw_clock_edges(&nw_game.clock);
-    if (wait_edge) {
-        edges = nw_clock_wait(&nw_game.clock, edges, -1);
-        if (SDL_GetAtomicInt(&nw_game.stop)) {
-            nw_game_park(NW_GAME_PARKED);
-        }
+    for (uint64_t seen = edges; wait_edge && edges <= seen;) {
+        edges = nw_clock_wait(&nw_game.clock, seen, -1);
+        nw_game_obey();
     }
     if (edges > nw_game.delivered) {
         uint64_t n = edges - nw_game.delivered;

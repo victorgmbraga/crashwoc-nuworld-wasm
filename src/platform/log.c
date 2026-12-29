@@ -19,6 +19,10 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <unistd.h>
+#endif
+#ifdef __ANDROID__
+#include <android/log.h>
 #endif
 
 #ifdef _WIN32
@@ -303,6 +307,9 @@ static void SDLCALL nw_log_output(void *user, int category, SDL_LogPriority prio
     }
     nw_log_ring_add(line, (size_t)n);
     if (priority >= nw_log_written(category)) {
+#ifdef __ANDROID__
+        __android_log_write(SDL_max((int)priority, ANDROID_LOG_VERBOSE), "NuWorld", line);
+#endif
         if (!nw_log.stdio) {
             fputs(line, stderr);
             fflush(stderr);
@@ -477,6 +484,12 @@ static bool nw_log_start(SDL_IOStream *file)
     SDL_LockSpinlock(&nw_log.lock);
     nw_log.file = file;
     SDL_UnlockSpinlock(&nw_log.lock);
+#ifdef __ANDROID__
+    if (raw >= 0 && dup2((int)raw, STDOUT_FILENO) >= 0 && dup2((int)raw, STDERR_FILENO) >= 0) {
+        setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
+        nw_log.stdio = true;
+    }
+#endif
     nw_crash_sink(raw, !nw_log.stdio);
     return true;
 }

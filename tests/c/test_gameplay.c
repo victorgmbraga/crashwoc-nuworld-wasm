@@ -394,9 +394,9 @@ static void boss_pics(void)
         { { 1.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } },
     };
     uint32_t tri[2][4] = { { 0, 1, 2, 0 }, { 1, 3, 2, 0 } };
-    NwPortraitSurface surf = { { 1.0f, 0.0f, 0.0f }, NULL, 0, 0, false };
+    NwPortraitSurface surf = { .tint = { 1.0f, 0.0f, 0.0f } };
     NwPortraitMesh mesh = { v, tri, &surf, 4, 2, 1 };
-    NwPortraitLook look = { 0.0f, 0.0f, 0.5f, { 0.0f, 0.0f, 0.0f }, { 0, 0, 0xFF }, 1 };
+    NwPortraitLook look = { 0.0f, 0.0f, 0.5f, { 0.0f, 0.0f, 0.0f }, { 0, 0, 0xFF }, 1, false };
     uint8_t *px = nw_portrait_render(&mesh, &look, 32, 2);
     CHECK(px != NULL);
     if (px) {
@@ -4113,6 +4113,18 @@ static void presence_snapshot(void)
     NwPresenceSnap s;
     nw_presence_poll(&s);
     CHECK(!s.valid);
+    struct creature_s *was = player;
+    static struct creature_s rider;
+    const s32 control = VEHICLECONTROL;
+    player = &rider;
+    rider.obj.vehicle = 0x20;
+    for (VEHICLECONTROL = 0; VEHICLECONTROL < 3; VEHICLECONTROL++) {
+        nw_presence_swap();
+        nw_presence_poll(&s);
+        CHECK(s.vehicle == (VEHICLECONTROL == 1 ? 0x20 : VEHICLECONTROL == 2 ? NW_VEHICLE_HINT_SWIM : -1));
+    }
+    player = NULL;
+    VEHICLECONTROL = 1;
 
     Level = 4;
     Hub = 2;
@@ -4125,7 +4137,7 @@ static void presence_snapshot(void)
     Game.percent = 42;
     nw_presence_swap();
     nw_presence_poll(&s);
-    CHECK(s.valid && s.level == 4 && s.hub == 2 && s.menu == 19);
+    CHECK(s.valid && s.level == 4 && s.hub == 2 && s.menu == 19 && s.vehicle == -1);
     CHECK(s.level_flags == 2 && s.collected == 0x48 && s.percent == 42);
     CHECK(strcmp(s.level_name, "COMPACTORREACTOR") == 0 && strcmp(s.room_name, "FIRE") == 0 && !s.warp_room[0]);
 
@@ -4134,6 +4146,8 @@ static void presence_snapshot(void)
     nw_presence_swap();
     nw_presence_poll(&s);
     CHECK(s.level == 44 && !s.level_name[0] && !s.room_name[0] && s.level_flags == 0 && s.collected == 0);
+    player = was;
+    VEHICLECONTROL = control;
 
     Level = level;
     Hub = -1;
@@ -4186,6 +4200,11 @@ static void hub_gem(void)
     CHECK(!hub_gem_variant("buffer_kb = 12288", "buffer_kb = 'x'"));
     CHECK(!hub_gem_variant("level = 7", "level = 40"));
     CHECK(!hub_gem_variant("hide_hud = true", ""));
+    CHECK(d->path_gems == 0x1F && d->gates_open == 0 && d->gate_range > 0.0f);
+    CHECK(hub_gem_variant("gates_open = 0", "gates_open = 7"));
+    CHECK(!hub_gem_variant("gates_open = 0", "gates_open = 8"));
+    CHECK(!hub_gem_variant("gems = 0x1F", "gems = 0x20"));
+    CHECK(!hub_gem_variant("gate_range_milli = 3200", ""));
 
     s32 level = Level, mode = GameMode, menu = Cursor.menu, count = PLAYERCOUNT, fade = fadeval, last = last_level;
     u32 frame = GameTimer.frame;
@@ -4455,6 +4474,11 @@ static void boss_cut(void)
     gamecut_newlevel = cut_next;
 }
 
+extern f32 font3d_xmid, font3d_xright;
+extern s32 font3d_initialised;
+extern struct nugscn_s *font3d_scene;
+extern signed char Font3DRemap[256];
+
 static void vehicle_hints_once(void)
 {
     struct cursor_s cursor = Cursor;
@@ -4463,6 +4487,12 @@ static void vehicle_hints_once(void)
     NwProfile profile = nw_profile;
     s32 count = PLAYERCOUNT, control = VEHICLECONTROL;
     f32 time = vtog_time, duration = vtog_duration;
+    static struct nugscn_s font;
+    static signed char remap[256];
+    memcpy(remap, Font3DRemap, sizeof(remap));
+    memset(Font3DRemap, 0xFF, sizeof(Font3DRemap));
+    font3d_initialised = 1;
+    font3d_scene = &font;
     nw_hz_set(50);
     nw_profile_apply(&(NwProfile){ .vehicle_hints = true });
     memset(&Game.hub[0], 0, sizeof(Game.hub[0]));
@@ -4478,6 +4508,13 @@ static void vehicle_hints_once(void)
     nw_vehicle_hints_reset();
     for (int i = 1; i < 8 * 50; i++) {
         nw_vehicle_hints_draw();
+        if (i == 100) {
+            CHECK(SDL_fabsf(font3d_xright - 0.95f) < 1e-4f);
+            nw_vehicle_hints_centre(true);
+        } else if (i == 101) {
+            CHECK(SDL_fabsf(font3d_xmid) < 1e-4f);
+            nw_vehicle_hints_centre(false);
+        }
     }
     CHECK(Game.hub[0].pad1 == 0);
     nw_vehicle_hints_draw();
@@ -4502,6 +4539,9 @@ static void vehicle_hints_once(void)
     }
     CHECK(Game.hub[0].pad1 == 0);
 
+    memcpy(Font3DRemap, remap, sizeof(remap));
+    font3d_initialised = 0;
+    font3d_scene = NULL;
     Cursor = cursor;
     Character[0] = crash;
     player = who;

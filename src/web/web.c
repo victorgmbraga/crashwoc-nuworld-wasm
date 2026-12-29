@@ -53,7 +53,7 @@ bool nw_web_progress(uint64_t done, uint64_t total)
 
 static void nw_web_hold(void)
 {
-    nw_clock_hold(nw_web.lost || SDL_GetAtomicInt(&nw_web.hidden));
+    nw_clock_hold_all(nw_web.lost || SDL_GetAtomicInt(&nw_web.hidden));
 }
 
 /* The game stands still while the browser has the GPU. */
@@ -168,6 +168,6 @@ EMSCRIPTEN_KEEPALIVE void nw_web_suspend(int on)
 EMSCRIPTEN_KEEPALIVE void nw_web_quit(void)
 {
     SDL_Event event = { .type = SDL_EVENT_QUIT };
-    nw_clock_hold(false); /* the game thread parks at a vblank */
+    nw_clock_hold_all(false); /* the game thread parks at a vblank */
     SDL_PushEvent(&event);
 }

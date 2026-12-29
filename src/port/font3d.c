@@ -387,6 +387,36 @@ static void nw_font3d_letter(char c, f32 x, f32 y, f32 z, f32 dx, f32 scalex, f3
                       font3d_scene, Font3DTab[idx].obj.special, 1);
 }
 
+static struct nugobj_s *nw_font3d_gobj(const struct nuhspecial_s *obj)
+{
+    return obj->special ? font3d_scene->gobjs[obj->special->instance->objid] : NULL;
+}
+
+int nw_font3d_parts(char c, NwFont3DPart part[2])
+{
+    int n = 0;
+    s32 accent = -1;
+    if (!font3d_scene || !font3d_initialised || (c >= 'a' && c <= 'z')) {
+        return 0;
+    }
+    if (c < 0 && c != (char)0xF8 && c != (char)0xFE && (accent = RemapAccentedCharacter(&c)) == -1) {
+        return 0;
+    }
+    const s32 idx = nw_font3d_remap(c);
+    if (idx != -1 && (part[n].gobj = nw_font3d_gobj(&Font3DTab[idx].obj))) {
+        part[n++].deep = 4.0f;
+    }
+    if (accent != -1 && (part[n].gobj = nw_font3d_gobj(&Font3DAccentTab[accent].obj))) {
+        part[n++].deep = 6.0f;
+    }
+    return n;
+}
+
+const uint32_t *nw_font3d_rgb(int colour)
+{
+    return nw_font3d_tone_rgb[colour - NW_FONT3D_INK];
+}
+
 /* The icon as a square on the cross model's extent, under DrawPanel3DObject's matrix. */
 /* Some discs omit '!'. Reuse the question mark's dot, extending its middle into a stem. */
 static void nw_font3d_exclamation(f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, bool inverted)

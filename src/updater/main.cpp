@@ -47,7 +47,7 @@ static NwUpdaterArgs nw_updater_args(int argc, char **argv)
         }
     }
     if (!a.install) {
-        a.install = SDL_GetBasePath();
+        a.install = nw_update_home();
     }
     return a;
 }

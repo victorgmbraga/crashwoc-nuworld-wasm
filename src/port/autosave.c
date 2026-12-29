@@ -4,6 +4,7 @@
 
 #include "game/gametypes.h"
 #include "platform/log.h"
+#include "port/level.h"
 #include "port/names.h"
 #include "port/saves.h"
 #include "save/saveworker.h"
@@ -23,7 +24,7 @@ typedef struct NwAutoSnapshot {
 static struct {
     char *dir;
     bool active, dirty, have_snapshot, rollback;
-    int slot;
+    int slot, kept;
     NwSaveMeta meta;
     NwAutoSnapshot snapshot, submitted, observed;
     bool have_submitted, have_observed, pending;
@@ -55,7 +56,19 @@ static struct {
     NwAutosaveStatus status;
     bool presented;
     uint64_t notice;
-} nw_auto = { .slot = -1 };
+} nw_auto = { .slot = -1, .kept = NW_AUTOSAVE_FILE_NONE };
+
+static SDL_AtomicInt nw_auto_file = { NW_AUTOSAVE_FILE_UNKNOWN };
+
+void nw_autosave_kept(int save)
+{
+    nw_auto.kept = save;
+}
+
+int nw_autosave_file(void)
+{
+    return SDL_GetAtomicInt(&nw_auto_file);
+}
 
 static void nw_autosave_notice(NwAutosaveStatus status)
 {
@@ -117,7 +130,10 @@ static void nw_autosave_collect(void)
 {
     nw_auto.pending = false;
     if (nw_auto.job.ok) {
-        if (SDL_strcmp(nw_auto.meta.campaign, nw_auto.job.meta.campaign) == 0) nw_auto.slot = nw_auto.job.slot;
+        if (SDL_strcmp(nw_auto.meta.campaign, nw_auto.job.meta.campaign) == 0) {
+            nw_auto.slot = nw_auto.job.slot;
+            nw_autosave_kept(nw_auto.slot);
+        }
         nw_saves_auto_changed();
         nw_autosave_notice(NW_AUTOSAVE_COMPLETE);
     } else {
@@ -202,6 +218,9 @@ void nw_autosave_finish(void)
         nw_save_worker_wait(&nw_auto.prefs_task);
         nw_auto.prefs_pending = false;
     }
+    if (nw_auto.active) {
+        SDL_SetAtomicInt(&nw_auto_file, nw_auto.kept);
+    }
 }
 
 void nw_autosave_init(const char *dir)
@@ -211,6 +230,7 @@ void nw_autosave_init(const char *dir)
     SDL_zero(nw_auto);
     nw_auto.dir = dir ? SDL_strdup(dir) : NULL;
     nw_auto.slot = -1;
+    nw_autosave_kept(NW_AUTOSAVE_FILE_NONE);
     if (dir && !nw_save_worker_init()) nw_autosave_notice(NW_AUTOSAVE_FAILED);
 }
 
@@ -220,6 +240,7 @@ void nw_autosave_new(bool enabled)
     nw_auto.have_snapshot = nw_auto.have_submitted = nw_auto.dirty = nw_auto.rollback = false;
     nw_auto.have_observed = false;
     nw_auto.slot = -1;
+    nw_autosave_kept(NW_AUTOSAVE_FILE_NONE);
     SDL_zero(nw_auto.meta);
     nw_autosave_id();
     nw_auto.meta.autosave = enabled;
@@ -238,6 +259,7 @@ void nw_autosave_loaded(const NwSaveMeta *meta, const struct game_s *game, const
     nw_auto.have_observed = false;
     nw_auto.dirty = nw_auto.rollback = false;
     nw_auto.slot = -1;
+    nw_autosave_kept(NW_AUTOSAVE_FILE_NONE);
     nw_auto.lookup.dir = nw_auto.dir;
     nw_auto.lookup.reg = nw_auto.dir ? nw_saves_levels() : NULL;
     nw_auto.lookup.requested = nw_auto.meta;
@@ -298,6 +320,7 @@ void nw_autosave_poll(void)
                new_lev_flags == 0) {
         nw_autosave_checkpoint(false);
     }
+    SDL_SetAtomicInt(&nw_auto_file, nw_auto.active ? nw_auto.kept : nw_level_resuming());
 }
 
 void nw_autosave_leave(void)

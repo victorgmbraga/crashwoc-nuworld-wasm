@@ -60,6 +60,34 @@ static char *nw_menu_update_notice[6][2] = {
     { "NIEUWE VERSIE BESCHIKBAAR", "DRUK OP DE u -TOETS OM BIJ TE WERKEN" },
 };
 
+static char *nw_menu_update_tap[6] = {
+    "TAP HERE TO UPDATE", "TOUCHE ICI POUR METTRE A JOUR", "HIER TIPPEN ZUM AKTUALISIEREN", "TOCCA QUI PER AGGIORNARE",
+    "TOCA AQUI PARA ACTUALIZAR", "TIK HIER OM BIJ TE WERKEN",
+};
+
+static char *nw_menu_update_retry[6][2] = {
+    { "PRESS u TO TRY AGAIN", "TAP HERE TO TRY AGAIN" },
+    { "APPUIE SUR u POUR REESSAYER", "TOUCHE ICI POUR REESSAYER" },
+    { "DRUECKEN SIE u ZUM WIEDERHOLEN", "HIER TIPPEN ZUM WIEDERHOLEN" },
+    { "PREMI IL TASTO u PER RIPROVARE", "TOCCA QUI PER RIPROVARE" },
+    { "PULSA u PARA REINTENTAR", "TOCA AQUI PARA REINTENTAR" },
+    { "DRUK OP DE u -TOETS OM TE HERHALEN", "TIK HIER OM TE HERHALEN" },
+};
+
+static char *nw_menu_update_loads[6] = {
+    "DOWNLOADING: %d%%", "TELECHARGEMENT: %d%%", "WIRD GELADEN: %d%%", "DOWNLOAD: %d%%", "DESCARGANDO: %d%%",
+    "DOWNLOADEN: %d%%",
+};
+
+static char *nw_menu_update_problem[6][2] = {
+    { "UPDATE FAILED", "NOT ENOUGH FREE SPACE" },
+    { "ECHEC DE LA MISE A JOUR", "ESPACE INSUFFISANT" },
+    { "UPDATE FEHLGESCHLAGEN", "ZU WENIG SPEICHERPLATZ" },
+    { "AGGIORNAMENTO FALLITO", "SPAZIO INSUFFICIENTE" },
+    { "ACTUALIZACION FALLIDA", "ESPACIO INSUFICIENTE" },
+    { "UPDATE MISLUKT", "TE WEINIG RUIMTE" },
+};
+
 static char nw_menu_typed[NW_NAMES_GAME + 1], nw_menu_own[9];
 static int nw_menu_position;
 static bool nw_menu_rollback_options, nw_menu_previous_failed;
@@ -73,10 +101,15 @@ void nw_menu_buttons(uint32_t pressed)
 /* L2 on the title menu while a newer release is out, then the browser question. */
 static bool nw_menu_update_proc(struct cursor_s *cursor, int confirm, int cancel)
 {
+    const NwUpdateNotice notice = nw_update_shown().notice;
     if (cursor->menu == 0 && (nw_menu_pressed & NW_MENU_L2) && cursor->item_frame > 1 && GameMode != 1 &&
-        (u32)Game.language < 6 && nw_update_available()) {
+        (u32)Game.language < 6 && notice != NW_UPDATE_QUIET && notice != NW_UPDATE_LOADS) {
         GameSfx(NW_MENU_SFX, NULL);
-        NewMenu(cursor, NW_MENU_UPDATE, 0, -1);
+        if (nw_update_available()) {
+            NewMenu(cursor, NW_MENU_UPDATE, 0, -1);
+        } else {
+            nw_update_ask();
+        }
         return true;
     }
     if (cursor->menu != NW_MENU_UPDATE) {
@@ -208,7 +241,9 @@ const char *nw_menu_desktop(void)
     return "WINDOWS";
 #elif defined(SDL_PLATFORM_MACOS)
     return "MACOS";
-#elif defined(SDL_PLATFORM_LINUX) && !defined(SDL_PLATFORM_ANDROID)
+#elif defined(SDL_PLATFORM_ANDROID)
+    return "ANDROID";
+#elif defined(SDL_PLATFORM_LINUX)
     return "LINUX";
 #else
     return NULL;
@@ -336,6 +371,30 @@ static void nw_menu_autosave_draw(struct cursor_s *cursor)
     }
 }
 
+static void nw_menu_update_notice_draw(int lang)
+{
+    const NwUpdateState state = nw_update_shown();
+    if (state.notice == NW_UPDATE_QUIET) {
+        return;
+    }
+    const bool loads = state.notice == NW_UPDATE_LOADS, out = loads || state.notice == NW_UPDATE_OUT;
+    /* DrawMenuEntry's flashing colours for the selected row */
+    const u32 period = nw_hz == 60 ? 12 : 10;
+    const s32 colour = loads || GlobalTimer.frame % period < period / 2 ? 0 : 3;
+    const f32 y = state.tap ? 0.5f : 0.9f;
+    char text[32];
+    char *first = out ? nw_menu_update_notice[lang][0] : nw_menu_update_problem[lang][state.notice == NW_UPDATE_FULL];
+    char *second = state.tap ? nw_menu_update_tap[lang] : nw_menu_update_notice[lang][1];
+    if (loads) {
+        SDL_snprintf(text, sizeof(text), nw_menu_update_loads[lang], state.percent);
+        second = text;
+    } else if (!out) {
+        second = nw_menu_update_retry[lang][state.tap];
+    }
+    Text3D(first, 0.95f, y, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
+    Text3D(second, 0.95f, y - 0.08f, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
+}
+
 static void nw_menu_update_draw(struct cursor_s *cursor)
 {
     int lang = Game.language;
@@ -366,12 +425,25 @@ static void nw_menu_update_draw(struct cursor_s *cursor)
         { "NUWORLD SLUIT, DOWNLOADT DE NIEUWE", "VERSIE EN START OPNIEUW.", "JE SAVES EN INSTELLINGEN BLIJVEN." },
     };
     static char *install[6] = { "UPDATE", "METTRE A JOUR", "AKTUALISIEREN", "AGGIORNA", "ACTUALIZAR", "BIJWERKEN" };
-    bool installs = nw_update_installs();
+    static char *move_title[6] = {
+        "MOVE NUWORLD FIRST", "DEPLACE NUWORLD", "NUWORLD VERSCHIEBEN", "SPOSTA NUWORLD", "MUEVE NUWORLD",
+        "VERPLAATS NUWORLD",
+    };
+    static char *move_text[6][3] = {
+        { "CLOSE NUWORLD, DRAG IT TO THE", "APPLICATIONS FOLDER AND START IT THERE.", "THEN IT CAN UPDATE ITSELF." },
+        { "FERME NUWORLD, GLISSE LE DANS LE", "DOSSIER APPLICATIONS ET LANCE LE LA.", "IL POURRA ALORS SE METTRE A JOUR." },
+        { "NUWORLD BEENDEN, IN DEN ORDNER", "PROGRAMME ZIEHEN UND DORT STARTEN.", "DANN KANN ES SICH AKTUALISIEREN." },
+        { "CHIUDI NUWORLD, TRASCINALO NELLA", "CARTELLA APPLICAZIONI E AVVIALO LI.", "POI POTRA AGGIORNARSI DA SOLO." },
+        { "CIERRA NUWORLD, ARRASTRALO A LA", "CARPETA APLICACIONES E INICIALO ALLI.", "DESPUES PODRA ACTUALIZARSE SOLO." },
+        { "SLUIT NUWORLD, SLEEP HET NAAR DE MAP", "PROGRAMMAS EN START HET DAAR.", "DAARNA KAN HET ZICHZELF BIJWERKEN." },
+    };
+    bool installs = nw_update_installs(), move = nw_update_needs_move();
     f32 x = 0.0f, y = -0.36f;
     s32 i = 0;
-    nw_menu_confirm_text(installs ? install_title[lang] : title[lang], 0, 0.65f, 0.6f, 28);
+    nw_menu_confirm_text(installs ? install_title[lang] : move ? move_title[lang] : title[lang], 0, 0.65f, 0.6f, 28);
     for (int row = 0; row < 3; row++) {
-        nw_menu_confirm_text(installs ? install_text[lang][row] : text[lang][row], 0, 0.28f - row * 0.15f, 0.4f, 39);
+        char *line = installs ? install_text[lang][row] : move ? move_text[lang][row] : text[lang][row];
+        nw_menu_confirm_text(line, 0, 0.28f - row * 0.15f, 0.4f, 39);
     }
     nw_menu_dialog_entry(cursor, installs ? install[lang] : open[lang], &x, &y, &i);
     nw_menu_dialog_entry(cursor, nw_menu_back[lang], &x, &y, &i);
@@ -521,13 +593,7 @@ static void nw_menu_title(struct cursor_s *cursor, s32 paused)
         DrawMenuEntry(cursor, tbuf, &x, &y, &i);
     }
     nw_menu_draw_quit(cursor, &x, &y, &i);
-    if (nw_update_available()) {
-        /* DrawMenuEntry's flashing colours for the selected row */
-        u32 period = nw_hz == 60 ? 12 : 10;
-        s32 colour = (GlobalTimer.frame % period < period / 2) ? 0 : 3;
-        Text3D(nw_menu_update_notice[Game.language][0], 0.95f, 0.9f, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
-        Text3D(nw_menu_update_notice[Game.language][1], 0.95f, 0.82f, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
-    }
+    nw_menu_update_notice_draw(Game.language);
 }
 
 static void nw_menu_pause(struct cursor_s *cursor, s32 paused)

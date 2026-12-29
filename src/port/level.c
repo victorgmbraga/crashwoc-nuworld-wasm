@@ -6,6 +6,7 @@
 #include "platform/log.h"
 #include "port/heap.h"
 #include "port/nameentry.h"
+#include "port/saves.h"
 #include "shim/shim.h"
 #include "vfs/vfs.h"
 
@@ -34,6 +35,9 @@ extern int nw_hz;
 extern volatile s32 bgload_complete;
 s32 HubFromLevel(s32 level);
 void NewMenu(struct cursor_s *cursor, s32 menu, s32 y, s32 level);
+extern struct panelcount_s plr_lives;
+void NewLanguage(s32 language);
+void NuPs2VideoSetPos(s32 x, s32 y);
 
 /* TITLES' own level, which retail never loads: the main loop turns TITLES into the title (the warp room's cut). */
 #define NW_LEVEL_OLD_TITLE ((int)SDL_arraysize(LData))
@@ -52,7 +56,8 @@ static struct {
     NwLevelArrival arrivals[NW_LEVEL_ROUTE];
     SDL_AtomicInt arrived; /* 1 once the last runs */
     int logged;
-} nw_level = { .entering = -1, .arrival = -1, .logged = -1 };
+    int resume;
+} nw_level = { .entering = -1, .arrival = -1, .logged = -1, .resume = -1 };
 
 int nw_level_count(void)
 {
@@ -211,6 +216,28 @@ int nw_level_arrivals(const NwLevelArrival **out)
 {
     *out = nw_level.arrivals;
     return nw_level.leg;
+}
+
+void nw_level_resume(int save)
+{
+    nw_level.resume = save;
+}
+
+int nw_level_resuming(void)
+{
+    return nw_level.resume;
+}
+
+static void nw_level_resumed(void)
+{
+    if (nw_saves_resume(nw_level.resume)) {
+        NewLanguage(Game.language);
+        plr_lives.count = plr_lives.draw = Game.lives;
+        NuPs2VideoSetPos(Game.screen_x << 2, Game.screen_y << 1);
+        nw_level_load(NW_LEVEL_HUB);
+        nw_log_info(NW_LOG_GAME, "resume: the last game goes on in the warp room");
+    }
+    nw_level.resume = -1;
 }
 
 /* At once: the screen is already faded out. */
@@ -458,6 +485,9 @@ void nw_level_poll(void)
     }
     if (nw_cutscene_poll(ready) || !ready) {
         return;
+    }
+    if (nw_level.resume >= 0 && cutmovie == 0) {
+        nw_level_resumed();
     }
     int level = nw_level_pending();
     int cut = nw_cutscene_pending();

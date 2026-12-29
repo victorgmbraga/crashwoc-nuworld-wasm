@@ -75,15 +75,56 @@ bool nw_mtl_blend(uint8_t alpha, NwMtlBlend *b)
 
 uint32_t nw_mtl_passes(const NwMtlState *s, NwMtlPass pass[2])
 {
-    pass[0] = (NwMtlPass){ false, true, true, !s->zmsk };
-    if (!s->ate || s->atst == 1 || s->afail == 0) {
+    pass[0] = (NwMtlPass){ false, true, true, !s->zmsk, !s->ate || s->atst == 1 };
+    if (pass[0].all || s->afail == 0) {
         return 1;
     }
     static const NwMtlPass afail[4] = {
-        { true, false, false, false }, { true, true, true, false }, { true, false, false, true },
-        { true, true, false, false },
+        { true, false, false, false, false }, { true, true, true, false, false }, { true, false, false, true, false },
+        { true, true, false, false, false },
     };
     pass[1] = afail[s->afail];
     pass[1].z = pass[1].z && !s->zmsk;
     return 2;
+}
+
+static bool nw_mtl_test(const NwMtlState *s, int a)
+{
+    switch (s->atst) {
+    case 0: return false;
+    case 1: return true;
+    case 2: return a < s->aref;
+    case 3: return a <= s->aref;
+    case 4: return a == s->aref;
+    case 5: return a >= s->aref;
+    case 6: return a > s->aref;
+    default: return a != s->aref;
+    }
+}
+
+uint32_t nw_mtl_trim(const NwMtlState *s, NwMtlPass pass[2], uint32_t n, int lo, int hi, bool keeps)
+{
+    if (pass[0].all) {
+        return n;
+    }
+    bool same = n == 2 && pass[1].rgb && (pass[1].alpha || !keeps) && pass[0].z == pass[1].z;
+    bool any = false, all = true;
+    for (int a = lo; a <= hi && !same; a++) {
+        bool passes = nw_mtl_test(s, a);
+        any |= passes;
+        all &= passes;
+    }
+    if (same || all) {
+        pass[0].all = true;
+        return 1;
+    }
+    if (any) {
+        return n;
+    }
+    if (n == 2) {
+        pass[0] = pass[1];
+        pass[0].failed = false;
+        pass[0].all = true;
+    }
+    return n - 1;
 }

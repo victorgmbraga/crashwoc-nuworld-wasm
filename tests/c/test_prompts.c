@@ -17,15 +17,18 @@ static int failures;
 
 static NwPromptStyle style_of(bool keyboard, SDL_GamepadType type, uint16_t vendor, uint16_t product, bool deck)
 {
-    NwPromptDevice d = { keyboard, type, vendor, product, deck };
+    NwPromptDevice d = { keyboard, type, vendor, product, deck, false };
     return nw_prompts_style(NW_PROMPTS_AUTO, &d);
 }
 
 static void test_style(void)
 {
-    NwPromptDevice d = { true, SDL_GAMEPAD_TYPE_PS5, 0, 0, false };
+    NwPromptDevice d = { true, SDL_GAMEPAD_TYPE_PS5, 0, 0, false, false };
     CHECK(nw_prompts_style(NW_PROMPTS_NINTENDO, &d) == NW_PROMPTS_NINTENDO);
     CHECK(style_of(true, SDL_GAMEPAD_TYPE_PS5, 0, 0, false) == NW_PROMPTS_KEYBOARD);
+    d.touch = true;
+    CHECK(nw_prompts_style(NW_PROMPTS_AUTO, &d) == NW_PROMPTS_PLAYSTATION);
+    CHECK(nw_prompts_style(NW_PROMPTS_XBOX, &d) == NW_PROMPTS_XBOX);
     CHECK(style_of(false, SDL_GAMEPAD_TYPE_PS4, 0, 0, true) == NW_PROMPTS_PLAYSTATION);
     CHECK(style_of(false, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, 0, 0, false) == NW_PROMPTS_NINTENDO);
     CHECK(style_of(false, SDL_GAMEPAD_TYPE_XBOXONE, 0, 0, false) == NW_PROMPTS_XBOX);

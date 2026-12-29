@@ -156,6 +156,11 @@ static void nw_presence_picture(const NwPresenceSnap *s, NwActivity *a)
     }
 }
 
+bool nw_presence_on_title(const NwPresenceSnap *s)
+{
+    return s->valid && s->cutmovie == 0 && s->menu == 0;
+}
+
 void nw_presence_activity(const NwPresenceSnap *s, const char *version, int64_t start_ms, NwActivity *a)
 {
     SDL_zerop(a);

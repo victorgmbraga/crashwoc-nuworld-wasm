@@ -519,9 +519,12 @@ static void open_rows(void)
     const NwRow *r = nw_rows(&count);
     NwMenuView v;
     start(&v, true);
-    for (int k = 0; k < 32 * NW_WINDOW_MODES; k++) {
+    static const int desktop[] = { NW_ROW_WINDOW, NW_ROW_RESOLUTION, NW_ROW_VSYNC, NW_ROW_GRAPHICS_CARD, NW_ROW_DISCORD };
+    for (int k = 0; k < 128 * NW_WINDOW_MODES; k++) {
         const bool counted = k & 16;
-        v.s.window = (NwWindowMode)(k / 32);
+        v.s.window = (NwWindowMode)(k / 128);
+        v.f.launcher = k & 64;
+        v.f.android = k & 32;
         v.f.can_pick_card = k & 1;
         v.f.play = k & 2;
         v.save.can_language = k & 4;
@@ -531,8 +534,13 @@ static void open_rows(void)
                         : i == NW_ROW_GRAPHICS_CARD      ? v.f.can_pick_card
                         : i == NW_ROW_LANGUAGE           ? v.save.can_language
                         : i == NW_ROW_AUTOSAVE           ? v.save.can_autosave
+                        : i >= NW_ROW_TOUCH_SIZE && i <= NW_ROW_TOUCH_SHOULDERS ? v.f.android
+                        : i == NW_ROW_UPDATES            ? v.f.play && !v.f.launcher
                         : r[i].shown == NW_MENU_PLAY     ? v.f.play
                                                          : true;
+            for (size_t d = 0; d < SDL_arraysize(desktop); d++) {
+                open = open && !(v.f.android && i == desktop[d]);
+            }
             CHECK_ROW(&r[i], nw_row_open(&r[i], &v, counted) == (open && !(counted && r[i].run == NW_RUN_FIXED)));
             bool page = i == NW_ROW_WINDOW || i == NW_ROW_RESOLUTION || i == NW_ROW_VSYNC ||
                         i == NW_ROW_GRAPHICS_CARD || i == NW_ROW_DISCORD || i == NW_ROW_UPDATES;
@@ -546,7 +554,8 @@ static void open_rows(void)
 static void shown_rows(void)
 {
     static const int play[] = { NW_ROW_DISCORD, NW_ROW_UPDATES };
-    static const int nuworld[] = { NW_ROW_WARP_ROOM, NW_ROW_BOSS_PICS, NW_ROW_LEVEL_PREVIEWS, NW_ROW_HITBOXES };
+    static const int nuworld[] = { NW_ROW_WARP_ROOM, NW_ROW_BOSS_PICS, NW_ROW_LEVEL_PREVIEWS, NW_ROW_LASER_GATES,
+        NW_ROW_HITBOXES };
     static const int always[] = { NW_ROW_WINDOW, NW_ROW_MUSIC, NW_ROW_AIR_INDICATOR, NW_ROW_HARDWARE_SPEED };
     for (int k = 0; k < 4; k++) {
         bool p = k & 1, n = k & 2;

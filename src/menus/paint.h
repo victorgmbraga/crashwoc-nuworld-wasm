@@ -40,6 +40,9 @@ typedef enum NwModel {
     NW_MODEL_RELIC_PLATINUM,
     NW_MODEL_RELIC_GOLD,
     NW_MODEL_RELIC_SAPPHIRE,
+    NW_MODEL_LIFE_CRASH = NW_MODEL_OBJECT + 0x11,
+    NW_MODEL_LIFE_COCO,
+    NW_MODEL_CRATE = 0x200,
 } NwModel;
 
 /* index: the content, not the place */

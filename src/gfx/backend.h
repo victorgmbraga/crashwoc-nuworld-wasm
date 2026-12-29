@@ -7,6 +7,13 @@
 #include "gfx/packet.h"
 
 #define NW_BACKEND_SCALE_MAX 8
+#ifdef __APPLE__
+#define NW_BACKEND_SCALE_AUTO 4 /* the most auto takes: a MacBook is too slow for every pixel of its display */
+#elif defined(__ANDROID__)
+#define NW_BACKEND_SCALE_AUTO 3
+#else
+#define NW_BACKEND_SCALE_AUTO NW_BACKEND_SCALE_MAX
+#endif
 
 typedef struct NwRenderOptions {
     int scale; /* every surface's pixels across a GS pixel, 1-NW_BACKEND_SCALE_MAX; 0 = auto: the shown height */

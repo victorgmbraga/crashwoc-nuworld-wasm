@@ -6,6 +6,12 @@
 #include "gfx/gl.h"
 #include "platform/log.h"
 
+#ifdef SDL_PLATFORM_ANDROID
+#define NW_PLATFORM_FULLSCREEN SDL_WINDOW_FULLSCREEN
+#else
+#define NW_PLATFORM_FULLSCREEN 0
+#endif
+
 static bool nw_platform_debug;
 static bool nw_platform_lose;
 
@@ -94,11 +100,12 @@ static void nw_platform_gl_output(void)
     }
 }
 
-#ifndef SDL_PLATFORM_WINDOWS
+#if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_MACOS) && !defined(SDL_PLATFORM_ANDROID)
+#define NW_PLATFORM_ICON
 extern const unsigned char nw_icon_png[];
 extern const size_t nw_icon_png_size;
 
-/* Windows takes the icon from the exe resource. */
+/* Windows takes the icon from the exe resource, macOS from the .app. */
 static void nw_platform_icon(SDL_Window *window)
 {
     SDL_IOStream *io = SDL_IOFromConstMem(nw_icon_png, nw_icon_png_size);
@@ -113,6 +120,8 @@ static void nw_platform_icon(SDL_Window *window)
 bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
 {
     SDL_zerop(p);
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 
 #ifdef NW_GL21
     /* Atomic commits have the GPU wait for the last flip before the next frame's first job: 30 a second, not 60. */
@@ -130,13 +139,14 @@ bool nw_platform_init(NwPlatform *p, const char *title, int width, int height)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, nw_platform_debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0);
 
     p->window = SDL_CreateWindow(title, width, height,
-                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                     NW_PLATFORM_FULLSCREEN);
     if (!p->window) {
         nw_platform_fail("Could not create the window");
         nw_platform_shutdown(p);
         return false;
     }
-#ifndef SDL_PLATFORM_WINDOWS
+#ifdef NW_PLATFORM_ICON
     nw_platform_icon(p->window);
 #endif
 

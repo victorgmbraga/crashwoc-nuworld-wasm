@@ -84,6 +84,9 @@ NwPromptStyle nw_prompts_style(NwPromptStyle style, const NwPromptDevice *d)
     if (style != NW_PROMPTS_AUTO) {
         return style;
     }
+    if (d->touch) {
+        return NW_PROMPTS_PLAYSTATION;
+    }
     if (d->keyboard) {
         return NW_PROMPTS_KEYBOARD;
     }

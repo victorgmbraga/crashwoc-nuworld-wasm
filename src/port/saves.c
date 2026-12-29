@@ -64,7 +64,7 @@ NW_SAVES_AT(time_s, name, NW_SAVE_TIME_NAME);
 _Static_assert(sizeof(((struct time_s *)0)->name) == NW_SAVE_TIME_NAME_SIZE, "time_s.name");
 NW_SAVES_AT(time_s, itime, NW_SAVE_TIME_ITIME);
 
-extern struct game_s SaveSlot[2][2];
+extern struct game_s SaveSlot[2][2], Game;
 extern struct game_s *game; /* game/game's: the slot a save menu picked */
 extern struct ldata_s LData[];
 _Static_assert(sizeof(SaveSlot) == NW_SAVES_PAGE * sizeof(struct game_s), "SaveSlot is a page");
@@ -317,6 +317,9 @@ static void nw_saves_poll(void)
         nw_log_warn(NW_LOG_SAVE, "saves: %s", nw_saves.job.error);
         return;
     }
+    if (!nw_saves.job.deleting) {
+        nw_autosave_kept(nw_saves.job.number);
+    }
     if (nw_saves.page == nw_saves.job.page && nw_saves.automatic == nw_saves.job.automatic) {
         int i = nw_saves.job.index;
         nw_saves.recovered[i] = false;
@@ -389,8 +392,26 @@ void nw_saves_loaded(void)
     nw_names_load(i); /* retail copied the slot to the game in play: its longer names too */
     if (i >= 0) {
         nw_autosave_loaded(&nw_saves.meta[i], game, nw_names_slot(i), nw_saves.recovered[i]);
+        nw_autosave_kept(nw_saves_number(i));
     }
     nw_saves.wait = NW_SAVES_LOADED_FRAMES;
+}
+
+bool nw_saves_resume(int save)
+{
+    if (save < 0 || save >= NW_SAVE_TOTAL) {
+        return false;
+    }
+    nw_saves_autos(save >= NW_SAVE_GAMES);
+    nw_saves_show(save % NW_SAVE_GAMES / NW_SAVES_PAGE);
+    struct game_s *slot = nw_saves_slot(save % NW_SAVE_GAMES % NW_SAVES_PAGE);
+    if (slot->empty) {
+        return false;
+    }
+    game = slot;
+    Game = *slot;
+    nw_saves_loaded();
+    return true;
 }
 
 int nw_saves_shown(void)

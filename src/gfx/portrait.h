@@ -4,11 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "gfx/gem.h"
+
 typedef struct NwPortraitSurface {
     float tint[3];
     uint8_t *rgba; /* NULL: untextured */
     int w, h;
     bool cutout;
+    NwGemInfo gem;
 } NwPortraitSurface;
 
 typedef struct NwPortraitVert {
@@ -28,6 +31,7 @@ typedef struct NwPortraitLook {
     float rim[3];
     uint8_t edge[3];
     int edge_px;
+    bool flat;
 } NwPortraitLook;
 
 /* Type 3 texels (a, b, g, r). */

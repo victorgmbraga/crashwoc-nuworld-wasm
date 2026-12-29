@@ -21,6 +21,8 @@ bool nw_debug_restore(void);
 bool nw_debug_event(const SDL_Event *e);
 bool nw_debug_wants_keyboard(void);
 void nw_debug_show(bool shown);
+/* The menu or a question. */
+bool nw_debug_open(void);
 
 void nw_debug_frame(void);
 

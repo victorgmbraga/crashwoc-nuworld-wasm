@@ -147,7 +147,7 @@ static void nw_ps2tx_unsupported(int kind, const char *what)
 
 NwSurf nw_ps2tx_surf(int tid)
 {
-    NwSurf s = { 0, 0, 0, false };
+    NwSurf s = { 0 };
     if (tid == NW_SURF_BACK || tid == NW_SURF_FRONT) {
         s.addr = tid;
         s.tw = (uint16_t)(1 << Ps2TxValToPowerOfTwo(PS2_REZ_W));
@@ -166,6 +166,7 @@ NwSurf nw_ps2tx_surf(int tid)
             s.tw = (uint16_t)(1 << e->ps2tex.tw);
             s.th = (uint16_t)(1 << e->ps2tex.th);
             s.tcc = e->ps2tex.tcc;
+            s.scratch = !e->ps2tex.tbp[0] && e->ps2tex.gsaddr;
         }
     }
     return s;

@@ -45,6 +45,9 @@ uint64_t nw_game_swaps(void);
 /* Parks the running EE thread at its next yield point, without waiting. */
 void nw_game_request_stop(void);
 NwGameState nw_game_stop(uint32_t timeout_ms);
+bool nw_game_hold(uint32_t timeout_ms);
+void nw_game_release(void);
+void nw_game_on_hold(void (*fn)(void));
 const char *nw_game_error(void);
 
 /* Running EE thread only: delivers the vblank interrupts since the last yield. */

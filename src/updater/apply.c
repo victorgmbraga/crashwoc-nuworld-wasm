@@ -205,3 +205,29 @@ bool nw_updater_swap(const char *from, const char *install, char **replaced)
     SDL_free(note);
     return ok;
 }
+
+bool nw_updater_swap_app(const char *from, const char *app, const char *before)
+{
+    char *to = SDL_strdup(app);
+    if (!to) {
+        return false;
+    }
+    to[SDL_strlen(to) - 1] = '\0';
+    bool ok = SDL_RenamePath(to, before);
+    if (ok && !SDL_RenamePath(from, to)) {
+        char *why = SDL_strdup(SDL_GetError());
+        SDL_RenamePath(before, to);
+        SDL_SetError("%s", why ? why : "");
+        SDL_free(why);
+        ok = false;
+    }
+    if (!ok) {
+        char *why = SDL_strdup(SDL_GetError());
+        SDL_SetError("macOS did not let the updater replace %s (%s). Allow NuWorld under System Settings > Privacy & "
+                     "Security > App Management, or install the new version from the release page.",
+                     to, why ? why : "");
+        SDL_free(why);
+    }
+    SDL_free(to);
+    return ok;
+}

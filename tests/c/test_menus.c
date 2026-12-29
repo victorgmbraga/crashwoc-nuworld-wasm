@@ -1034,6 +1034,7 @@ static void options_change(void)
             continue;
         }
         NwMenuIn in = menu_in();
+        view.f.android = row >= NW_ROW_TOUCH_SIZE && row <= NW_ROW_TOUCH_SHOULDERS;
         NwMenu m = open_options(&in, r->tab, row);
         for (int i = 0; i < 40; i++) {
             const uint16_t key = keys[random_bits() % 3];
@@ -1068,6 +1069,7 @@ static void options_held(void)
         for (int way = 0; way < 2 && !none; way++) {
             const uint16_t key = way ? RIGHT : LEFT;
             NwMenuIn in = menu_in();
+            view.f.android = row >= NW_ROW_TOUCH_SIZE && row <= NW_ROW_TOUCH_SHOULDERS;
             NwMenu m = open_options(&in, r->tab, row);
             const int count = nw_row_count(r, &view);
             const bool slider = r->kind == NW_KIND_SLIDER, repeats = slider || count > 6;
@@ -1249,6 +1251,10 @@ static void options_layout(void)
         NwMenu m = open_options(&in, NW_TAB_VIDEO, NW_ROW_RESOLUTION);
         layout_options(&in, &m, "borderless");
         CHECK(!shows(&m, &in, nw_word(NW_WORD_NOT_HERE, in.language)) || in.counted);
+        view.f.android = true;
+        layout_options(&in, &m, "android");
+        CHECK(shows(&m, &in, nw_word(NW_WORD_NOT_HERE, in.language)));
+        view.f.android = false;
         view.f.can_pick_card = false;
         m = open_options(&in, NW_TAB_VIDEO, NW_ROW_GRAPHICS_CARD);
         layout_options(&in, &m, "no card to pick");

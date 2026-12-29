@@ -21,9 +21,20 @@
 #endif
 #else
 #include <dlfcn.h>
+#ifdef __ANDROID__
+#include <unwind.h>
+#else
 #include <execinfo.h>
-#include <ucontext.h>
+#endif
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/ldsyms.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+#include <sys/ucontext.h>
+#else
+#include <ucontext.h>
+#endif
 #endif
 
 #define NW_CRASH_FRAMES 24
@@ -62,7 +73,7 @@ static struct {
     bool dump_on, handler_tried, handler;
 #endif
 #else
-    struct sigaction next[5];
+    struct sigaction next[6];
 #endif
 } nw_crash = { .file = NW_CRASH_NO_FILE, .to_stderr = true };
 
@@ -220,6 +231,7 @@ static void nw_crash_tail(const char *dump)
     }
 }
 
+#ifndef __APPLE__
 static uint16_t nw_crash_u16(const uint8_t *p)
 {
     return (uint16_t)(p[0] | p[1] << 8);
@@ -234,6 +246,7 @@ static bool nw_crash_read(SDL_IOStream *io, uint64_t at, void *buf, size_t n)
 {
     return SDL_SeekIO(io, (Sint64)at, SDL_IO_SEEK_SET) == (Sint64)at && SDL_ReadIO(io, buf, n) == n;
 }
+#endif
 
 typedef struct NwCrashTable {
     NwCrashSymbol *syms;
@@ -375,6 +388,39 @@ static void nw_crash_load_symbols(NwCrashTable *t)
     }
     SDL_CloseIO(io);
 }
+#elif defined(__APPLE__)
+static void nw_crash_load_symbols(NwCrashTable *t)
+{
+    const struct mach_header_64 *head = &_mh_execute_header;
+    const struct symtab_command *table = NULL;
+    uint64_t text = 0, linkedit = 0;
+    const struct load_command *c = (const struct load_command *)(head + 1);
+    for (uint32_t i = 0; i < head->ncmds; i++, c = (const struct load_command *)((const char *)c + c->cmdsize)) {
+        const struct segment_command_64 *seg = (const struct segment_command_64 *)c;
+        if (c->cmd == LC_SYMTAB) {
+            table = (const struct symtab_command *)c;
+        } else if (c->cmd == LC_SEGMENT_64 && SDL_strcmp(seg->segname, SEG_TEXT) == 0) {
+            text = seg->vmaddr;
+        } else if (c->cmd == LC_SEGMENT_64 && SDL_strcmp(seg->segname, SEG_LINKEDIT) == 0) {
+            linkedit = seg->vmaddr - seg->fileoff;
+        }
+    }
+    if (!table || !text || !linkedit) {
+        return;
+    }
+    nw_crash.exe = head;
+    nw_crash.base = (uintptr_t)head - text;
+    const struct nlist_64 *sym = (const struct nlist_64 *)(nw_crash.base + linkedit + table->symoff);
+    const char *names = (const char *)(nw_crash.base + linkedit + table->stroff);
+    for (uint32_t i = 0; i < table->nsyms; i++) {
+        const char *name = names + sym[i].n_un.n_strx;
+        /* Section 1 is __text. */
+        if (!(sym[i].n_type & N_STAB) && (sym[i].n_type & N_TYPE) == N_SECT && sym[i].n_sect == 1 && name[0] == '_' &&
+            !nw_crash_add(t, sym[i].n_value, name + 1, SDL_strlen(name + 1))) {
+            break;
+        }
+    }
+}
 #else
 static uint64_t nw_crash_u64(const uint8_t *p)
 {
@@ -383,7 +429,14 @@ static uint64_t nw_crash_u64(const uint8_t *p)
 
 static void nw_crash_load_symbols(NwCrashTable *t)
 {
-    SDL_IOStream *io = SDL_IOFromFile("/proc/self/exe", "rb");
+    const char *exe = "/proc/self/exe";
+#ifdef __ANDROID__
+    Dl_info lib = { 0 };
+    if (dladdr((void *)(uintptr_t)&nw_crash_install, &lib)) {
+        exe = lib.dli_fname;
+    }
+#endif
+    SDL_IOStream *io = SDL_IOFromFile(exe, "rb");
     uint8_t eh[64];
     if (!io || !nw_crash_read(io, 0, eh, sizeof(eh)) || SDL_memcmp(eh, "\x7f" "ELF", 4) != 0 || eh[4] != 2 ||
         eh[5] != 1 || nw_crash_u16(eh + 0x3A) != 64) {
@@ -441,6 +494,31 @@ static void nw_crash_load_symbols(NwCrashTable *t)
     SDL_free(sym);
     SDL_free(str);
     SDL_CloseIO(io);
+}
+#endif
+
+#ifdef __ANDROID__
+typedef struct NwCrashWalk {
+    void **frames;
+    int n, size;
+} NwCrashWalk;
+
+static _Unwind_Reason_Code nw_crash_step(struct _Unwind_Context *c, void *user)
+{
+    NwCrashWalk *w = user;
+    uintptr_t pc = _Unwind_GetIP(c);
+    if (!pc || w->n == w->size) {
+        return _URC_END_OF_STACK;
+    }
+    w->frames[w->n++] = (void *)pc;
+    return _URC_NO_REASON;
+}
+
+static int backtrace(void **frames, int size)
+{
+    NwCrashWalk w = { frames, 0, size };
+    _Unwind_Backtrace(nw_crash_step, &w);
+    return w.n;
 }
 #endif
 
@@ -568,7 +646,31 @@ static void nw_crash_invalid_parameter(const wchar_t *expr, const wchar_t *fn, c
     TerminateProcess(GetCurrentProcess(), 3);
 }
 #else
-static const int nw_crash_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+#ifdef __APPLE__
+/* backtrace() leaves out who called a function without a frame. */
+static int nw_crash_unwind(void *ctx, void **frames, int size)
+{
+    const ucontext_t *uc = ctx;
+    uintptr_t pc = __darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+    uintptr_t lr = __darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+    int n = 0;
+    frames[n++] = (void *)pc;
+    int more = backtrace_from_fp((void *)__darwin_arm_thread_state64_get_fp(uc->uc_mcontext->__ss), frames + 2,
+                                 size - 2);
+    uintptr_t off, from;
+    const char *name = nw_crash_symbol((const void *)pc, &off);
+    bool own = name && name == nw_crash_symbol((const void *)(lr - 1), &from);
+    if (lr && !own && !(more > 0 && frames[2] == (void *)lr)) {
+        frames[n++] = (void *)lr;
+    }
+    for (int i = 0; i < more; i++) {
+        frames[n++] = frames[i + 2];
+    }
+    return n;
+}
+#endif
+
+static const int nw_crash_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT };
 
 static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
 {
@@ -578,6 +680,8 @@ static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
         at = (void *)((ucontext_t *)ctx)->uc_mcontext.gregs[REG_RIP];
 #elif defined(__linux__) && defined(__aarch64__)
         at = (void *)((ucontext_t *)ctx)->uc_mcontext.pc;
+#elif defined(__APPLE__)
+        at = (void *)__darwin_arm_thread_state64_get_pc(((ucontext_t *)ctx)->uc_mcontext->__ss);
 #else
         (void)ctx;
 #endif
@@ -592,6 +696,9 @@ static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
         case SIGILL:
             SDL_strlcpy(what, "illegal instruction", sizeof(what));
             break;
+        case SIGTRAP:
+            SDL_strlcpy(what, "trap", sizeof(what));
+            break;
         case SIGFPE:
             SDL_strlcpy(what, "arithmetic exception", sizeof(what));
             break;
@@ -604,7 +711,11 @@ static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
             nw_crash_line("CRASH: %s on thread %s", what, nw_log_thread_name());
         }
         void *frames[NW_CRASH_FRAMES + 8];
+#ifdef __APPLE__
+        int n = nw_crash_unwind(ctx, frames, (int)SDL_arraysize(frames)), first = 0;
+#else
         int n = backtrace(frames, (int)SDL_arraysize(frames)), first = 0;
+#endif
         for (int i = 0; i < n; i++) {
             if (frames[i] == at) {
                 first = i;
@@ -622,7 +733,7 @@ static void nw_crash_signal(int sig, siginfo_t *info, void *ctx)
             sigaction(sig, &nw_crash.next[i], NULL);
         }
     }
-    if (info->si_code <= 0) {
+    if (sig == SIGTRAP || info->si_code <= 0 || info->si_code == SI_USER) {
         raise(sig);
     }
 }
@@ -762,6 +873,11 @@ _Noreturn void nw_crash_test(const char *kind)
         nw_crash_fatal("crash test");
         exit(1);
     }
+#ifndef _WIN32
+    if (SDL_strcmp(kind, "trap") == 0) {
+        raise(SIGTRAP);
+    }
+#endif
     if (SDL_strcmp(kind, "abort") != 0) {
         nw_crash_test_fault();
     }

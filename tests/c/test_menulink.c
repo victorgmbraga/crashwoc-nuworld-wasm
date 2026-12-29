@@ -211,9 +211,11 @@ static void frames(void)
     NwMenuView v;
     nw_link_view(&v);
     CHECK(v.f.play && v.f.cards == facts.cards && v.f.resolutions == facts.resolutions);
+    CHECK(SDL_setenv_unsafe("RECOMPLAUNCHER", "1", 1) == 0);
     nw_menulink_start(&s, false);
     nw_link_view(&v);
-    CHECK(!v.f.play);
+    CHECK(!v.f.play && v.f.launcher);
+    CHECK(SDL_unsetenv_unsafe("RECOMPLAUNCHER") == 0);
 }
 
 static void held(void)

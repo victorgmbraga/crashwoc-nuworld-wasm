@@ -12,5 +12,7 @@ bool nw_updater_signed(const uint8_t (*keys)[32], size_t count, const void *mess
 bool nw_updater_listed(const char *sums, const char *name, char hex[NW_SHA256_HEX]);
 bool nw_updater_file_hash(const char *path, char hex[NW_SHA256_HEX]);
 bool nw_updater_swap(const char *from, const char *install, char **replaced);
+/* app moves to before, from takes its place; all on one volume. */
+bool nw_updater_swap_app(const char *from, const char *app, const char *before);
 
 #endif

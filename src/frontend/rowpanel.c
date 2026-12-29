@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include "frontend/debug.h"
+#include "platform/launcher.h"
 #include "port/options.h"
 
 static struct {
@@ -19,7 +20,8 @@ void nw_rowpanel_start(NwSettings *s, bool play, bool nuworld)
 
 static bool nw_rowpanel_on(const NwRow *r, const char *panel)
 {
-    return r->panel && SDL_strcmp(r->panel, panel) == 0 && nw_row_shown(r, nw_rowpanel.play, nw_rowpanel.nuworld);
+    return r->panel && SDL_strcmp(r->panel, panel) == 0 && nw_row_shown(r, nw_rowpanel.play, nw_rowpanel.nuworld) &&
+           !(r->id == NW_ROW_UPDATES && nw_launcher_on());
 }
 
 void nw_rowpanel_menu(const char *menu)

@@ -17,6 +17,7 @@ typedef struct NwPresenceSnap {
     int game_mode; /* GameMode, 1 a cutscene */
     int cutmovie;  /* -1 none, 0 logos and title, 1-2 intro, 3-4 ending */
     int menu;      /* Cursor.menu, -1 none */
+    int vehicle;
     int bonus;     /* 1-3 on the way in, in and out of a bonus round */
     bool paused, loading, demo, time_trial, minigame;
     int minigame_score, minigame_best;
@@ -28,6 +29,7 @@ typedef struct NwPresenceSnap {
     char warp_room[NW_PRESENCE_NAME];  /* tWARPROOM[0] */
 } NwPresenceSnap;
 
+bool nw_presence_on_title(const NwPresenceSnap *s);
 void nw_presence_activity(const NwPresenceSnap *s, const char *version, int64_t start_ms, NwActivity *out);
 void nw_presence_title(const char *upper, char *out, size_t size);
 

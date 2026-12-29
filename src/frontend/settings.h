@@ -9,6 +9,7 @@
 #include "gameplay/gameplay.h"
 #include "gfx/backend.h"
 #include "platform/controls.h"
+#include "platform/touch.h"
 #include "platform/display.h"
 #include "platform/gpu.h"
 
@@ -63,6 +64,7 @@ typedef struct NwSettings {
     bool haze; 
     char gpu[NW_GPU_NAME];
     NwControls controls;
+    NwTouchOptions touch;
 } NwSettings;
 
 void nw_settings_defaults(NwSettings *s);

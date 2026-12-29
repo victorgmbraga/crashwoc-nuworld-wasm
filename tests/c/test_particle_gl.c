@@ -31,6 +31,7 @@ static void clear(void)
     glClearColor(13.0f / 255.0f, 17.0f / 255.0f, 23.0f / 255.0f, 0.3f);
     nw_gl_clear_depth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    nw_vu_dirty();
 }
 
 static void draw(NwVuProgram program, const NwVuObject *object, const NwVuMaterial *material, GLuint vao,
@@ -42,10 +43,10 @@ static void draw(NwVuProgram program, const NwVuObject *object, const NwVuMateri
     unsigned n = nw_vu_use(program, object, material, pass);
     bool particle = program == NW_VU_PTL || program == NW_VU_PTL_GENERAL;
     if (particle) {
-        nw_vu_ptl(program, image);
+        nw_vu_ptl(image);
     }
     for (unsigned i = 0; i < n; i++) {
-        nw_vu_pass(program, material, &pass[i]);
+        nw_vu_pass(material, &pass[i]);
         if (particle) {
             glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 1);
         } else {
@@ -109,9 +110,19 @@ int main(void)
         source.levels[1] = (NwTexLevel){ 1, 1, kind == 1 ? mip_colour : &mip_index };
         NwVuTexture texture = { 0 };
         nw_vu_texture(&texture, &source);
-        if (!nw_vu_texture_rgba(&texture, &source) || texture.power_of_two != (kind != 2)) {
+        if (!texture.rgba || texture.power_of_two != (kind != 2) ||
+            nw_vu_texture_index(&texture, &source) != (kind != 1)) {
             return 1;
         }
+        NwVuTexture own = { 0 };
+        if (kind != 1) {
+            NwTex palette = { .ncolours = 4 };
+            memcpy(palette.clut, source.clut, sizeof(palette.clut));
+            nw_vu_texture(&own, &palette);
+        }
+        NwVuTexture indexed = texture;
+        indexed.clut = own.clut;
+        indexed.rgba = kind == 1 ? texture.rgba : 0;
         for (int filter = 0; filter < NW_FILTERS; filter++) {
             nw_vu_filter((NwTexFilter)filter);
             for (unsigned test = 0; test < 8; test++) {
@@ -148,7 +159,8 @@ int main(void)
                         }
                         glBindVertexArray(vao[1]); glBindBuffer(GL_ARRAY_BUFFER, vbo[1]);
                         glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STREAM_DRAW);
-                        texture.tcc = ai % 3 != 0;
+                        indexed.tcc = texture.tcc = ai % 3 != 0;
+                        const uint8_t span[2] = { alphas[ai], alphas[ai] };
                         NwVuMaterial material = { .tex = &texture, .state = {
                             .abe = true, .alpha = ai & 1 ? 0x44 : 0x48, .ztst = 2, .zmsk = ai & 1,
                             .ate = true, .atst = test, .aref = refs[(test + fail + ai) % 4], .afail = fail,
@@ -156,7 +168,19 @@ int main(void)
                             .wms = fail & 1, .wmt = fail & 2 ? 1 : 0 } };
                         uint8_t reference[SIZE * SIZE * 4], actual[SIZE * SIZE * 4];
                         float reference_z[SIZE * SIZE], actual_z[SIZE * SIZE];
-                        draw(NW_VU_TRICU, &object, &material, vao[1], image, reference, reference_z);
+                        NwVuMaterial general = material;
+                        general.tex = &indexed;
+                        nw_vu_shortcuts(false);
+                        draw(NW_VU_TRICU, &object, &general, vao[1], image, reference, reference_z);
+                        nw_vu_shortcuts(true);
+                        material.alphas = ai & 2 ? span : NULL;
+                        draw(NW_VU_TRICU, &object, &material, vao[1], image, actual, actual_z);
+                        if (memcmp(reference, actual, sizeof(actual)) ||
+                            memcmp(reference_z, actual_z, sizeof(actual_z))) {
+                            fprintf(stderr, "particle-gl shortcuts: texture %u filter %d test %u fail %u alpha %u\n",
+                                    kind, filter, test, fail, alphas[ai]);
+                            return 1;
+                        }
                         draw(nw_vu_particle_program(&texture, &material.state), &object, &material, vao[0], image,
                              actual, actual_z);
                         if (memcmp(reference, actual, sizeof(actual)) || memcmp(reference_z, actual_z, sizeof(actual_z))) {
@@ -170,6 +194,7 @@ int main(void)
             }
         }
         nw_vu_texture_free(&texture);
+        nw_vu_texture_free(&own);
     }
     printf("particle-gl: %u exact colour, framebuffer-alpha and depth comparisons passed\n", cases);
     glDeleteBuffers(2, vbo); glDeleteVertexArrays(2, vao);

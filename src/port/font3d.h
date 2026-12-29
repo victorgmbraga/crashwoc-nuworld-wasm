@@ -19,4 +19,14 @@ float nw_font3d_measure(const char *txt, float scalex);
 /* the next Text3D's, 0: searched */
 void nw_font3d_identity(uint32_t id);
 
+struct nugobj_s;
+typedef struct NwFont3DPart {
+    struct nugobj_s *gobj;
+    float deep;
+} NwFont3DPart;
+
+/* Game thread: what Text3D draws for a letter. */
+int nw_font3d_parts(char c, NwFont3DPart part[2]);
+const uint32_t *nw_font3d_rgb(int colour);
+
 #endif

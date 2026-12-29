@@ -1,6 +1,6 @@
 # Progress of the web port
 
-State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `main`; GitHub Pages serves the site from it. This fork's CI does not build the Windows and Linux versions.
+State on 2026-12-29: works in Chromium and Firefox. The code is on this fork's `main`; GitHub Pages serves the site from it. This fork's CI does not build the Windows and Linux versions.
 
 ## Milestones
 - [x] M0 audit, desktop baseline (87 of 87 tests)
@@ -11,6 +11,7 @@ State on 2026-12-22: works in Chromium and Firefox. The code is on this fork's `
 - [x] M5 keyboard, gamepad, touch, sound, full screen, offline use
 - [x] M6 measurements, optimisation, browser tests, workflow, documents
 - [x] M7 less storage: packed import, and play from the disc image without a copy
+- [x] M8 the original project's v0.12.0 merged; its Android version and releases are not built here
 
 ## Decisions
 - Emscripten 6.0.12, pinned; `PROXY_TO_PTHREAD` + OffscreenCanvas + WASMFS/OPFS; no Asyncify.

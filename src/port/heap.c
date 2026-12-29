@@ -224,7 +224,7 @@ void *NuMemAllocFn(int size, char *file, int line);
 
 static struct {
     const char *lo, *hi;
-} nw_load_buffers[4];
+} nw_load_buffers[6];
 
 void nw_load_buffer(const void *lo, size_t size)
 {

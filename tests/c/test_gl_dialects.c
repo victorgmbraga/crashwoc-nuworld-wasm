@@ -24,6 +24,7 @@
 #define TARGET 0x100
 #define TARGET_Z 0x200
 #define VOLUMES 0x300
+#define SCRATCH 0x400
 #define MENU_BAR 64 /* window rows with the overlay's frame rate */
 
 /* platform.c's window icon */
@@ -41,7 +42,7 @@ void nw_crash_phase(const char *what, unsigned i, unsigned n)
     (void)n;
 }
 
-enum { TEX_CLUT, TEX_COLOUR, TEX_ALPHA, TEXTURES };
+enum { TEX_CLUT, TEX_COLOUR, TEX_ALPHA, TEX_PALETTE, TEXTURES };
 
 typedef struct Objects {
     NwGpuMesh *mesh, *spare;
@@ -168,10 +169,11 @@ static NwGpuTex *make_tex(int kind)
     NwGpuTex *t = SDL_calloc(1, sizeof(*t));
     uint32_t size = kind == TEX_CLUT ? 64 : 32;
     t->tex.tcc = kind != TEX_COLOUR;
-    t->tex.ncolours = kind == TEX_CLUT ? 256 : 0;
-    t->tex.nlevels = kind == TEX_CLUT ? 4 : 1;
+    t->tex.ncolours = kind == TEX_CLUT || kind == TEX_PALETTE ? 256 : 0;
+    t->tex.nlevels = kind == TEX_CLUT ? 4 : kind != TEX_PALETTE;
     for (int i = 0; i < 256; i++) {
-        const uint8_t c[4] = { (uint8_t)i, (uint8_t)(255 - i), (uint8_t)(i * 5), (uint8_t)(64 + i / 4) };
+        const uint8_t c[4] = { (uint8_t)i, (uint8_t)(255 - i), (uint8_t)(i * (kind == TEX_CLUT ? 5 : 3)),
+                               (uint8_t)(64 + i / 4) };
         memcpy(t->tex.clut[i], c, 4);
     }
     for (uint32_t l = 0; l < t->tex.nlevels; l++) {
@@ -316,7 +318,7 @@ static NwCmd *add_skin(const NwVuProg *mpg, int tex, bool shapes)
 static void set_surface(NwMtlSnap *m, int32_t addr, int tw, int th)
 {
     m->tex = NULL;
-    m->surf = (NwSurf){ addr, (uint16_t)tw, (uint16_t)th, false };
+    m->surf = (NwSurf){ .addr = addr, .tw = (uint16_t)tw, .th = (uint16_t)th };
     m->gs.wms = m->gs.wmt = 1;
 }
 
@@ -427,7 +429,7 @@ static void add_target(int32_t addr, int width, int height, int tw, int th, bool
 {
     NwCmd *c = nw_packet_cmd(at.p);
     c->op = NW_CMD_TARGET;
-    c->target.surf = (NwSurf){ addr, (uint16_t)tw, (uint16_t)th, true };
+    c->target.surf = (NwSurf){ .addr = addr, .tw = (uint16_t)tw, .th = (uint16_t)th, .tcc = true };
     c->target.width = width;
     c->target.height = height;
     c->target.zback = zback;
@@ -464,10 +466,8 @@ static void add_shown(int32_t addr, int tw, int th, float s, float t)
     set_surface(&at.p->mtls[c->mtl], addr, tw, th);
 }
 
-static void add_backdrop(void)
+static NwMtlSnap *add_rect(float s, float t)
 {
-    add_target(NW_SURF_BACK, WIDTH, HEIGHT, 1024, 512, true);
-    add_clear(at.view, 40, 60, 90);
     NwCmd *c = nw_packet_cmd(at.p);
     c->op = NW_CMD_RECT;
     c->view = at.view;
@@ -475,10 +475,17 @@ static void add_backdrop(void)
     c->rect.xy[1] = (2048 - HEIGHT / 2) * 16;
     c->rect.xy[2] = (2048 + WIDTH / 2) * 16;
     c->rect.xy[3] = (2048 + HEIGHT / 2) * 16;
-    c->rect.st[2] = 4.0f;
-    c->rect.st[3] = 3.0f;
+    c->rect.st[2] = s;
+    c->rect.st[3] = t;
     memset(c->rect.rgba, 100, 4);
-    add_mtl(c, TEX_COLOUR)->gs.zmsk = true;
+    return add_mtl(c, TEX_COLOUR);
+}
+
+static void add_backdrop(void)
+{
+    add_target(NW_SURF_BACK, WIDTH, HEIGHT, 1024, 512, true);
+    add_clear(at.view, 40, 60, 90);
+    add_rect(4.0f, 3.0f)->gs.zmsk = true;
 }
 
 static void add_scene(void)
@@ -564,6 +571,19 @@ static void add_scene(void)
     c = add_quad(TEX_ALPHA, 1.0f);
     c->exact = true;
     at.p->mtls[c->mtl].gs.abe = true;
+
+    /* A frame copy read, one unread; another palette. */
+    for (int k = 0; k < 2; k++) {
+        add_target(SCRATCH, WIDTH, HEIGHT, 1024, 512, false);
+        at.p->cmds[at.p->ncmds - 1].target.surf.scratch = true;
+        add_rect(1.0f, 1.0f);
+        set_surface(&at.p->mtls[at.p->cmds[at.p->ncmds - 1].mtl], NW_SURF_BACK, 1024, 512);
+        add_target(NW_SURF_BACK, WIDTH, HEIGHT, 1024, 512, true);
+        if (!k) {
+            add_shown(SCRATCH, 1024, 512, 0.625f, 1.0f);
+        }
+    }
+    add_quad(TEX_CLUT, 1.0f)->clut = at.o->tex[TEX_PALETTE];
 
     /* A shadow volume's front faces counted, the cell darkened where they are. */
     int next = at.cell;
@@ -711,6 +731,19 @@ static bool shoot(SDL_Window *window, const char *dir, const char *name, Picture
     return out->back != NULL;
 }
 
+static bool shoot_general(SDL_Window *window, const char *dir, const char *name, Picture *out)
+{
+    char general[64];
+    SDL_snprintf(general, sizeof(general), "%s-general", name);
+    nw_vu_shortcuts(false);
+    publish(at.o, false);
+    nw_backend_frame(800, 600, -1.0);
+    publish(at.o, true);
+    bool ok = shoot(window, dir, general, out);
+    nw_vu_shortcuts(true);
+    return ok;
+}
+
 static void picture_free(Picture *p)
 {
     SDL_DestroySurface(p->back);
@@ -773,7 +806,13 @@ static bool cells_drawn(const Picture *scene, const Picture *backdrop)
     return ok;
 }
 
-enum { SHOT_BACKDROP, SHOT_PLAIN, SHOT_FINE, SHOT_AGAIN, SHOT_2D, SHOTS };
+/* Without a GPU, as on the CI, macOS draws the same frame differently from run to run. */
+static bool repeats(const char *renderer)
+{
+    return !renderer || !SDL_strstr(renderer, "Apple Software Renderer");
+}
+
+enum { SHOT_BACKDROP, SHOT_PLAIN, SHOT_GENERAL, SHOT_FINE, SHOT_FINE_GENERAL, SHOT_AGAIN, SHOT_2D, SHOTS };
 
 static bool window_open(NwPlatform *p, NwGlDialect dialect)
 {
@@ -789,6 +828,30 @@ static bool window_open(NwPlatform *p, NwGlDialect dialect)
     printf("gl-dialects: no %s here: %s\n", nw_gl_name(), SDL_GetError());
     SDL_DestroyWindow(p->window);
     return false;
+}
+
+static bool pad_left_alone(void)
+{
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "gl-dialects: %s\n", SDL_GetError());
+        return false;
+    }
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    SDL_Event e = { .gdevice = { .type = SDL_EVENT_GAMEPAD_ADDED, .which = id } };
+    nw_debug_event(&e);
+    nw_debug_frame();
+    const bool alone = id && !SDL_GetGamepadFromID(id);
+    if (!alone) {
+        fprintf(stderr, "gl-dialects: the overlay holds the pad\n");
+    }
+    SDL_DetachVirtualJoystick(id);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    return alone;
 }
 
 static void window_close(NwPlatform *p)
@@ -811,6 +874,16 @@ static bool window_start(NwPlatform *p, const char *dir)
     return gl_ok("start");
 }
 
+static bool auto_scale(int height, int want)
+{
+    nw_backend_set_options(&(NwRenderOptions){ .scale = 0, .filter = NW_FILTER_RETAIL });
+    nw_backend_frame(height * 4 / 3, height, -1.0);
+    if (nw_backend_scale() != want) {
+        fprintf(stderr, "gl-dialects: auto draws %d rows at %dx, not %dx\n", height, nw_backend_scale(), want);
+    }
+    return nw_backend_scale() == want;
+}
+
 static bool shots(NwPlatform *p, const char *dir, const char *tag, Picture shot[SHOTS])
 {
     static const NwRenderOptions plain = { .scale = 1, .filter = NW_FILTER_RETAIL, .gems = true };
@@ -822,17 +895,19 @@ static bool shots(NwPlatform *p, const char *dir, const char *tag, Picture shot[
     nw_backend_set_options(&plain);
     publish(&o, false);
     SDL_snprintf(name, sizeof(name), "%s-backdrop", tag);
-    ok = ok && shoot(p->window, dir, name, &shot[SHOT_BACKDROP]);
+    ok = ok && shoot(p->window, dir, name, &shot[SHOT_BACKDROP]) && pad_left_alone();
     nw_gpu_queue(NW_GPU_FREE_MESH, o.spare);
     publish(&o, true);
     SDL_snprintf(name, sizeof(name), "%s-plain", tag);
     ok = ok && shoot(p->window, dir, name, &shot[SHOT_PLAIN]);
+    ok = ok && shoot_general(p->window, dir, name, &shot[SHOT_GENERAL]);
     nw_backend_set_options(&fine);
     publish(&o, false);
     nw_backend_frame(800, 600, -1.0);
     publish(&o, true);
     SDL_snprintf(name, sizeof(name), "%s-fine", tag);
     ok = ok && shoot(p->window, dir, name, &shot[SHOT_FINE]);
+    ok = ok && shoot_general(p->window, dir, name, &shot[SHOT_FINE_GENERAL]);
 
     /* As Android after the app was away. */
     SDL_Event e;
@@ -848,6 +923,7 @@ static bool shots(NwPlatform *p, const char *dir, const char *tag, Picture shot[
     publish(&o, true);
     SDL_snprintf(name, sizeof(name), "%s-again", tag);
     ok = ok && shoot(p->window, dir, name, &shot[SHOT_AGAIN]);
+    ok = ok && auto_scale(1200, 3) && auto_scale(3000, SDL_min(6, NW_BACKEND_SCALE_AUTO));
 
     free_objects(&o);
     ok = ok && gl_ok("frees");
@@ -880,8 +956,8 @@ static bool shot_2d(NwPlatform *p, const char *dir, const char *tag, Picture *sh
 int main(int argc, char **argv)
 {
     static const char *const tags[NW_GL_DIALECTS] = { "gl33", "gl41", "es32" };
-    static const char *const names[SHOTS] = { "backdrop", "plain", "2x, 4 samples", "after a lost context",
-                                              "no large buffers" };
+    static const char *const names[SHOTS] = { "backdrop", "plain", "general shaders", "2x, 4 samples",
+                                              "2x, general shaders", "after a lost context", "no large buffers" };
     static Picture shot[NW_GL_DIALECTS][SHOTS];
     const char *dir = argc > 1 ? argv[1] : ".";
     int first = -1, compared = 0;
@@ -896,10 +972,18 @@ int main(int argc, char **argv)
         if (!window_open(&p, (NwGlDialect)d)) {
             continue;
         }
-        printf("gl-dialects: %s: %s\n", nw_gl_name(), (const char *)glGetString(GL_VERSION));
+        printf("gl-dialects: %s: %s, %s\n", nw_gl_name(), (const char *)glGetString(GL_VERSION),
+               (const char *)glGetString(GL_RENDERER));
+        bool compare = repeats((const char *)glGetString(GL_RENDERER));
         ok = shots(&p, dir, tags[d], shot[d]);
         ok = ok && window_open(&p, (NwGlDialect)d) && shot_2d(&p, dir, tags[d], &shot[d][SHOT_2D]);
         ok = ok && cells_drawn(&shot[d][SHOT_PLAIN], &shot[d][SHOT_BACKDROP]);
+        if (ok && !compare) {
+            printf("gl-dialects: drawn without errors, not compared\n");
+            continue;
+        }
+        ok = ok && same(names[SHOT_GENERAL], &shot[d][SHOT_PLAIN], &shot[d][SHOT_GENERAL], true);
+        ok = ok && same(names[SHOT_FINE_GENERAL], &shot[d][SHOT_FINE], &shot[d][SHOT_FINE_GENERAL], false);
         ok = ok && same(names[SHOT_AGAIN], &shot[d][SHOT_PLAIN], &shot[d][SHOT_AGAIN], true);
         ok = ok && same(names[SHOT_2D], &shot[d][SHOT_PLAIN], &shot[d][SHOT_2D], true);
         for (int s = 0; ok && first >= 0 && s < SHOTS; s++) {

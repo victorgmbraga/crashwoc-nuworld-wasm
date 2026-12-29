@@ -2,15 +2,17 @@
 
 #include <SDL3/SDL.h>
 
+#include "game/creature.h"
 #include "game/gametypes.h"
 #include "gameplay/minigame.h"
+#include "gameplay/vehiclehints.h"
 
 /* Declared by no header. */
 extern struct ldata_s LData[44];
 extern struct game_s Game;
 extern struct cursor_s Cursor;
 extern char *LevelName[44][6], *HubName[6][6], *tWARPROOM[6];
-extern s32 Level, Hub, GameMode, cutmovie, Paused, Demo, TimeTrial, Bonus, mg_wumpatot;
+extern s32 Level, Hub, GameMode, cutmovie, Paused, Demo, TimeTrial, Bonus, mg_wumpatot, VEHICLECONTROL;
 extern volatile s32 bgload_complete;
 
 static SDL_SpinLock nw_presence_lock;
@@ -27,6 +29,14 @@ static void nw_presence_copy(char *out, size_t size, const char *text)
     out[n] = '\0';
 }
 
+static int nw_presence_vehicle(void)
+{
+    return !player                ? -1
+           : VEHICLECONTROL == 2 ? NW_VEHICLE_HINT_SWIM
+           : VEHICLECONTROL == 1 ? player->obj.vehicle
+                                 : -1;
+}
+
 void nw_presence_swap(void)
 {
     NwPresenceSnap s;
@@ -37,6 +47,7 @@ void nw_presence_swap(void)
     s.game_mode = GameMode;
     s.cutmovie = cutmovie;
     s.menu = Cursor.menu;
+    s.vehicle = nw_presence_vehicle();
     s.bonus = Bonus;
     s.paused = Paused != 0;
     s.loading = bgload_complete == 0;

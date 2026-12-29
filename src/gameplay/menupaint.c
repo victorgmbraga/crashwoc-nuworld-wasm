@@ -257,6 +257,20 @@ static void nw_menupaint_text(const NwPaintItem *i, float x, float y, float px, 
     }
 }
 
+static size_t nw_menupaint_find(int model)
+{
+    size_t k = SDL_arraysize(nw_menupaint_models) - 1;
+    while (k > 0 && nw_menupaint_models[k].model != model) {
+        k--;
+    }
+    return k;
+}
+
+uint32_t nw_menupaint_unlit(int model)
+{
+    return nw_menupaint_models[nw_menupaint_find(model)].dark;
+}
+
 static struct numtl_s *nw_menupaint_shade(size_t k)
 {
     if (!nw_menupaint_dark[k]) {
@@ -301,10 +315,7 @@ static void nw_menupaint_object(int object, float x, float y, float z, float sca
 static void nw_menupaint_model(const NwPaintItem *i, float x, float y, float px, float depth, float front,
                                uint32_t tick, NwStage stage)
 {
-    size_t k = SDL_arraysize(nw_menupaint_models) - 1;
-    while (k > 0 && nw_menupaint_models[k].model != i->model) {
-        k--;
-    }
+    const size_t k = nw_menupaint_find(i->model);
     const float s = nw_menupaint_models[k].scale * i->size * front * depth / 100.0f, z = NW_MODEL_DEPTH * depth;
     const u16 turn = i->dark ? 0 : (u16)(0u - (tick % NW_TURN_TICKS << 16) / NW_TURN_TICKS);
     const int object = i->model - NW_MODEL_OBJECT;

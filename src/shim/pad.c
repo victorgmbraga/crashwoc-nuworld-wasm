@@ -20,6 +20,7 @@ static SDL_Mutex *nw_pad_mutex;
 static SDL_InitState nw_pad_init;
 static NwPadInput nw_pad_input = { 0, 0x80, 0x80, 0x80, 0x80, 0, 0 };
 static bool nw_pad_open[NW_PAD_PORTS];
+static SDL_AtomicInt nw_pad_read_count;
 static uint8_t nw_pad_act[NW_PAD_ACTUATORS];
 
 static void nw_pad_lock(void)
@@ -46,6 +47,11 @@ void nw_pad_set(const NwPadInput *in)
     nw_pad_lock();
     nw_pad_input = *in;
     SDL_UnlockMutex(nw_pad_mutex);
+}
+
+unsigned nw_pad_reads(void)
+{
+    return (unsigned)SDL_GetAtomicInt(&nw_pad_read_count);
 }
 
 int scePadPortOpen(int port, int slot, void *addr)
@@ -122,6 +128,7 @@ int scePadRead(int port, int slot, struct nupadframe_s *data)
         SDL_UnlockMutex(nw_pad_mutex);
         nw_pad_frame(&in, data);
     }
+    SDL_AddAtomicInt(&nw_pad_read_count, 1);
     return (int)sizeof(*data);
 }
 

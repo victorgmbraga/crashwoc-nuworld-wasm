@@ -11,6 +11,7 @@
 #define NW_DISC_RAW 2352
 #define NW_DISC_BATCH 64        /* raw sectors per read */
 #define NW_DISC_CUE_MAX 0x10000
+#define NW_DISC_CUE_SNIFF 4096
 #define NW_DISC_PVD 16          /* LSN of the primary volume descriptor */
 #define NW_DISC_SUBMODE 18      /* Mode 2 subheader submode byte */
 #define NW_DISC_FORM2 0x20
@@ -203,6 +204,17 @@ static bool nw_disc_detect(NwDisc *disc, Sint64 size, NwDiscFormat *format)
     return true;
 }
 
+static bool nw_disc_is_cue(NwDisc *disc, Sint64 size)
+{
+    char text[NW_DISC_CUE_SNIFF + 1], file[1024];
+    NwDiscFormat format;
+    if (size > NW_DISC_CUE_MAX || SDL_SeekIO(disc->io, 0, SDL_IO_SEEK_SET) != 0) {
+        return false;
+    }
+    text[SDL_ReadIO(disc->io, text, NW_DISC_CUE_SNIFF)] = '\0';
+    return nw_cue_parse(text, file, sizeof(file), &format);
+}
+
 static bool nw_disc_not_iso(NwDisc *disc)
 {
     uint8_t head[0x20];
@@ -221,7 +233,7 @@ bool nw_disc_open(NwDisc *disc, const char *path)
 {
     NwDiscFormat format = NW_DISC_COOKED;
     uint8_t pvd[NW_DISC_SECTOR];
-    bool cue = nw_disc_has_ext(path, ".cue");
+    bool cue = nw_disc_has_ext(path, ".cue") && SDL_strncmp(path, "content://", 10) != 0;
 
     SDL_zerop(disc);
     if (cue) {
@@ -236,6 +248,10 @@ bool nw_disc_open(NwDisc *disc, const char *path)
     }
 
     Sint64 size = SDL_GetIOSize(disc->io);
+    if (!cue && size >= 0 && nw_disc_is_cue(disc, size)) {
+        nw_disc_close(disc);
+        return SDL_SetError("this is a cue sheet, choose the .bin that belongs to it");
+    }
     if (size < 0 || (!cue && !nw_disc_detect(disc, size, &format))) {
         nw_disc_close(disc);
         return false;

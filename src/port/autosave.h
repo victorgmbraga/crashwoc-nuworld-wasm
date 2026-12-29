@@ -14,6 +14,9 @@ typedef enum NwAutosaveStatus {
     NW_AUTOSAVE_RECOVERED,
 } NwAutosaveStatus;
 
+#define NW_AUTOSAVE_FILE_NONE (-1)
+#define NW_AUTOSAVE_FILE_UNKNOWN (-2)
+
 void nw_autosave_init(const char *dir);
 void nw_autosave_new(bool enabled);
 void nw_autosave_loaded(const NwSaveMeta *meta, const struct game_s *game, const NwSaveNames *names, bool recovered);
@@ -23,6 +26,8 @@ void nw_autosave_poll(void);
 void nw_autosave_finish(void);
 void nw_autosave_leave(void);
 const NwSaveMeta *nw_autosave_meta(void);
+void nw_autosave_kept(int save);
+int nw_autosave_file(void);
 bool nw_autosave_enabled(void);
 bool nw_autosave_active(void);
 bool nw_autosave_rollback(void);

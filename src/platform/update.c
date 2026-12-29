@@ -1,15 +1,24 @@
 #include "platform/update.h"
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <stdlib.h>
+#endif
+
 #include "platform/http.h"
+#include "platform/launcher.h"
 #include "platform/log.h"
+#include "platform/paths.h"
 
 #define NW_UPDATE_TIMEOUT_MS 10000
 #define NW_UPDATE_OPEN 1
 #define NW_UPDATE_INSTALL 2
 
 enum { NW_UPDATE_IDLE, NW_UPDATE_CHECKING, NW_UPDATE_NONE, NW_UPDATE_NEWER };
+enum { NW_UPDATE_BY_HAND, NW_UPDATE_BY_UPDATER, NW_UPDATE_AFTER_MOVE };
 
-static SDL_AtomicInt nw_update_state, nw_update_on, nw_update_wanted, nw_update_updater;
+static SDL_AtomicInt nw_update_state, nw_update_on, nw_update_wanted, nw_update_how;
+static SDL_AtomicInt nw_update_notice, nw_update_answer;
 static int nw_update_argc;
 static char **nw_update_argv;
 static char nw_update_build[32], nw_update_found[32]; /* found is written before the state turns NEWER */
@@ -105,25 +114,84 @@ static int SDLCALL nw_update_run(void *unused)
     return 0;
 }
 
-static bool nw_update_writable(void)
+bool nw_update_is_app(const char *home)
 {
+    size_t n = SDL_strlen(home);
+    return n > 5 && home[n - 6] != '/' && SDL_strcmp(home + n - 5, ".app/") == 0;
+}
+
+char *nw_update_app_of(const char *program)
+{
+    const char *name = SDL_strrchr(program, '/');
+    size_t inner = SDL_strlen("Contents/MacOS/"), n = name ? (size_t)(name + 1 - program) : 0;
+    char *app = n > inner ? SDL_strdup(program) : NULL;
+    if (app) {
+        app[n - inner] = '\0';
+    }
+    if (!app || SDL_strncmp(program + n - inner, "Contents/MacOS/", inner) != 0 || !nw_update_is_app(app)) {
+        SDL_free(app);
+        return NULL;
+    }
+    return app;
+}
+
+char *nw_update_home(void)
+{
+#ifdef __APPLE__
+    char path[4096];
+    uint32_t size = sizeof(path);
+    char *program = _NSGetExecutablePath(path, &size) == 0 ? realpath(path, NULL) : NULL;
+    char *app = program ? nw_update_app_of(program) : NULL;
+    free(program);
+    if (app) {
+        return app;
+    }
+#endif
     const char *base = SDL_GetBasePath();
+    return base ? SDL_strdup(base) : NULL;
+}
+
+char *nw_update_stage(const char *home)
+{
+    char *stage = NULL;
+    if (!nw_update_is_app(home)) {
+        return SDL_asprintf(&stage, "%s" NW_UPDATE_STAGE, home) >= 0 ? stage : NULL;
+    }
+    int n = (int)SDL_strlen(home) - 1, dir = n;
+    while (dir && home[dir - 1] != '/') {
+        dir--;
+    }
+    return SDL_asprintf(&stage, "%.*s.%.*s" NW_UPDATE_STAGE, dir, home, n - dir, home + dir) >= 0 ? stage : NULL;
+}
+
+bool nw_update_must_move(const char *home)
+{
+    return nw_update_is_app(home) && (SDL_strstr(home, "/AppTranslocation/") || SDL_strncmp(home, "/Volumes/", 9) == 0);
+}
+
+static int nw_update_way(void)
+{
+    char *home = nw_update_home(), *stage = home ? nw_update_stage(home) : NULL;
     char *updater = NULL, *probe = NULL;
-    bool ok = base && SDL_asprintf(&updater, "%s" NW_UPDATE_UPDATER, base) >= 0 &&
-              SDL_asprintf(&probe, "%s" NW_UPDATE_STAGE "-probe", base) >= 0 && SDL_GetPathInfo(updater, NULL) &&
+    bool ok = stage && SDL_asprintf(&updater, "%s" NW_UPDATE_UPDATER, home) >= 0 &&
+              SDL_asprintf(&probe, "%s-probe", stage) >= 0 && SDL_GetPathInfo(updater, NULL) &&
               SDL_CreateDirectory(probe) && SDL_RemovePath(probe);
+    int way = ok ? NW_UPDATE_BY_UPDATER : home && nw_update_must_move(home) ? NW_UPDATE_AFTER_MOVE : NW_UPDATE_BY_HAND;
+    SDL_free(home);
+    SDL_free(stage);
     SDL_free(updater);
     SDL_free(probe);
-    return ok;
+    return way;
 }
 
 void nw_update_enable(bool on, const char *version)
 {
+    on = on && !nw_launcher_on();
     SDL_SetAtomicInt(&nw_update_on, on);
     if (!on || !SDL_CompareAndSwapAtomicInt(&nw_update_state, NW_UPDATE_IDLE, NW_UPDATE_CHECKING)) {
         return;
     }
-    SDL_SetAtomicInt(&nw_update_updater, nw_update_writable());
+    SDL_SetAtomicInt(&nw_update_how, nw_update_way());
     SDL_strlcpy(nw_update_build, version, sizeof(nw_update_build));
     SDL_Thread *thread = SDL_CreateThread(nw_update_run, "update", NULL);
     if (!thread) {
@@ -144,6 +212,27 @@ void nw_update_open(void)
     SDL_SetAtomicInt(&nw_update_wanted, NW_UPDATE_OPEN);
 }
 
+void nw_update_show(const NwUpdateState *state)
+{
+    SDL_SetAtomicInt(&nw_update_notice, (int)state->notice | state->tap << 4 | state->percent << 8);
+}
+
+NwUpdateState nw_update_shown(void)
+{
+    const int shown = nw_update_available() ? NW_UPDATE_OUT : SDL_GetAtomicInt(&nw_update_notice);
+    return (NwUpdateState){ .notice = (NwUpdateNotice)(shown & 0xF), .percent = shown >> 8, .tap = shown >> 4 & 1 };
+}
+
+void nw_update_ask(void)
+{
+    SDL_SetAtomicInt(&nw_update_answer, 1);
+}
+
+bool nw_update_asked(void)
+{
+    return SDL_SetAtomicInt(&nw_update_answer, 0) != 0;
+}
+
 void nw_update_args(int argc, char **argv)
 {
     nw_update_argc = argc;
@@ -152,7 +241,12 @@ void nw_update_args(int argc, char **argv)
 
 bool nw_update_installs(void)
 {
-    return SDL_GetAtomicInt(&nw_update_updater) != 0;
+    return SDL_GetAtomicInt(&nw_update_how) == NW_UPDATE_BY_UPDATER;
+}
+
+bool nw_update_needs_move(void)
+{
+    return SDL_GetAtomicInt(&nw_update_how) == NW_UPDATE_AFTER_MOVE;
 }
 
 void nw_update_install(void)
@@ -163,13 +257,12 @@ void nw_update_install(void)
 static bool nw_update_launch(void)
 {
     static SDL_Process *process;
-    const char *base = SDL_GetBasePath();
-    char *updater = NULL;
+    char *home = nw_update_home(), *updater = NULL;
     int passed = SDL_max(nw_update_argc - 1, 0);
     const char **args = SDL_calloc((size_t)passed + 10, sizeof(*args));
-    bool ok = base && args && SDL_asprintf(&updater, "%s" NW_UPDATE_UPDATER, base) >= 0;
+    bool ok = home && args && SDL_asprintf(&updater, "%s" NW_UPDATE_UPDATER, home) >= 0;
     if (ok) {
-        const char *fixed[] = { updater,         "--install-dir", base,     "--from",   nw_update_build,
+        const char *fixed[] = { updater,         "--install-dir", home,     "--from",   nw_update_build,
                                 "--to",          nw_update_found, "--wait", "--restart" };
         SDL_memcpy(args, fixed, sizeof(fixed));
         for (int i = 0; i < passed; i++) {
@@ -189,16 +282,16 @@ static bool nw_update_launch(void)
     } else {
         nw_log_warn(NW_LOG_NET, "update: the updater did not start: %s", SDL_GetError());
     }
+    SDL_free(home);
     SDL_free(updater);
     SDL_free(args);
     return ok;
 }
 
-void nw_update_cleanup(const char *base)
+void nw_update_cleanup(const char *home)
 {
-    char *stage = NULL, *journal = NULL, *text = NULL, *left = NULL;
-    if (base && SDL_asprintf(&stage, "%s" NW_UPDATE_STAGE, base) >= 0 &&
-        SDL_asprintf(&journal, "%s/" NW_UPDATE_JOURNAL, stage) >= 0) {
+    char *stage = home ? nw_update_stage(home) : NULL, *journal = NULL, *text = NULL, *left = NULL;
+    if (stage && SDL_asprintf(&journal, "%s/" NW_UPDATE_JOURNAL, stage) >= 0) {
         text = SDL_LoadFile(journal, NULL);
     }
     for (char *line = text, *next = NULL; line && *line; line = next) {
@@ -210,7 +303,7 @@ void nw_update_cleanup(const char *base)
         if (SDL_strncmp(line, "from ", 5) == 0) {
             nw_log_info(NW_LOG_APP, "updated from %s", line + 5);
         } else if (*line && *line != '/' && !SDL_strstr(line, "..") && !SDL_strchr(line, ':') &&
-                   !SDL_strchr(line, '\\') && SDL_asprintf(&old, "%s%s" NW_UPDATE_OLD, base, line) >= 0 &&
+                   !SDL_strchr(line, '\\') && SDL_asprintf(&old, "%s%s" NW_UPDATE_OLD, home, line) >= 0 &&
                    SDL_GetPathInfo(old, NULL) && !SDL_RemovePath(old) &&
                    SDL_asprintf(&grown, "%s%s\n", left ? left : "", line) >= 0) {
             SDL_free(left);
@@ -218,7 +311,9 @@ void nw_update_cleanup(const char *base)
         }
         SDL_free(old);
     }
-    if (text && left) {
+    if (text && nw_update_is_app(home)) {
+        nw_paths_remove_tree(stage);
+    } else if (text && left) {
         SDL_SaveFile(journal, left, SDL_strlen(left));
     } else if (text) {
         SDL_RemovePath(journal);

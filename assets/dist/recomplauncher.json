@@ -13,11 +13,11 @@
     }
   ],
   "start": {
-    "program": ["NuWorld.exe", "NuWorld"],
+    "program": ["NuWorld.exe", "NuWorld", "NuWorld.app"],
     "args": ["--data-dir", "{data}"]
   },
   "prepare": {
-    "program": ["NuWorld.exe", "NuWorld"],
+    "program": ["NuWorld.exe", "NuWorld", "NuWorld.app"],
     "args": ["--data-dir", "{data}", "--import", "{input:game}"],
     "label": "Importing your disc",
     "done": ["{data}/disc/.nuworld-disc"]
@@ -184,10 +184,12 @@
       "defaults": { "discord/enabled": "true" }
     }
   ],
+  "handles_discord_presence": true,
   "looks": { "graphics": "opengl" },
   "mods": false,
   "system": {
     "windows": { "graphics": { "opengl": "3.3" } },
-    "linux": { "glibc": "2.35", "graphics": { "opengl": "3.3" } }
+    "linux": { "glibc": "2.35", "graphics": { "opengl": "3.3" } },
+    "macos": { "version": "14", "graphics": { "opengl": "4.1" } }
   }
 }

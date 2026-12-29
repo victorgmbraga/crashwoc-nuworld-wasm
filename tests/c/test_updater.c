@@ -1,5 +1,8 @@
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -202,6 +205,23 @@ static void test_archives(void)
     const char *texts[] = { "program", "notes" };
     CHECK(unpack(zip_of(names, texts, 2), "zip/"));
     CHECK(holds("zip/", "NuWorld.exe", "program") && holds("zip/", "sub/notes.txt", "notes"));
+#ifndef _WIN32
+    Blob modes = zip_of(names, texts, 2);
+    for (size_t i = 0; i + 42 <= modes.size; i++) {
+        if (SDL_memcmp(modes.data + i, "PK\1\2", 4) == 0) { /* the first file's directory entry */
+            modes.data[i + 40] = 0100755 & 0xFF;
+            modes.data[i + 41] = 0100755 >> 8;
+            break;
+        }
+    }
+    CHECK(unpack(modes, "zip/"));
+    char *program = path("zip/", "NuWorld.exe"), *notes = path("zip/", "sub/notes.txt");
+    struct stat st;
+    CHECK(stat(program, &st) == 0 && (st.st_mode & 0777) == 0755);
+    CHECK(stat(notes, &st) == 0 && (st.st_mode & 0777) == 0644);
+    SDL_free(program);
+    SDL_free(notes);
+#endif
 
     const char *outside[] = { NW_ARCHIVE_ROOT "../escaped.txt" };
     CHECK(!unpack(zip_of(outside, texts, 1), "zip-outside/") && !there("", "escaped.txt"));
@@ -291,18 +311,20 @@ static bool release_fetch(void *user, const char *name, const char *to, uint64_t
     return ok || SDL_SetError("no %s in the test release", name);
 }
 
-static void release_make(const char *dir, const char *version, const char *program, const uint8_t secret[64])
+static void release_make(const char *dir, const char *version, const char *name_in, const char *program,
+                         const uint8_t secret[64])
 {
-    char name[96], sums[200], hex[NW_SHA256_HEX];
+    char name[96], sums[200], hex[NW_SHA256_HEX], entry[96];
     uint8_t digest[NW_SHA256_SIZE], signature[64];
     Blob archive;
+    SDL_snprintf(entry, sizeof(entry), NW_ARCHIVE_ROOT "%s", name_in);
 #ifdef _WIN32
-    const char *names[] = { NW_ARCHIVE_ROOT NW_UPDATER_PROGRAM, NW_ARCHIVE_ROOT "README.txt" };
+    const char *names[] = { entry, NW_ARCHIVE_ROOT "README.txt" };
     const char *texts[] = { program, "new readme" };
     archive = zip_of(names, texts, 2);
 #else
     Blob tar = { 0 };
-    tar_entry(&tar, NW_ARCHIVE_ROOT NW_UPDATER_PROGRAM, program, '0', 0755);
+    tar_entry(&tar, entry, program, '0', 0755);
     tar_entry(&tar, NW_ARCHIVE_ROOT "README.txt", "new readme", '0', 0644);
     archive = gzip_of(tar);
 #endif
@@ -325,7 +347,7 @@ static void test_update(void)
     NwUpdaterConfig config = { .install = install, .from = "9.9.8", .to = "v9.9.9", .fetch = release_fetch,
                                .fetch_user = &release, .keys = key, .key_count = 1 };
     crypto_ed25519_key_pair(secret, key[0], seed);
-    release_make("release/", "9.9.9", "new program", secret);
+    release_make("release/", "9.9.9", NW_UPDATER_PROGRAM, "new program", secret);
     put("install/", NW_UPDATER_PROGRAM, "old program", 11);
     put("install/", "README.txt", "old readme", 10);
     put("install/", "portable.txt", "", 0);
@@ -345,7 +367,7 @@ static void test_update(void)
     CHECK(holds("install/", NW_UPDATER_PROGRAM, "old program") && !there("install/", NW_UPDATE_STAGE));
     SDL_free(archive);
 
-    release_make("release/", "9.9.9", "new program", secret);
+    release_make("release/", "9.9.9", NW_UPDATER_PROGRAM, "new program", secret);
     CHECK(nw_updater_apply(&config));
     CHECK(holds("install/", NW_UPDATER_PROGRAM, "new program") && holds("install/", "README.txt", "new readme"));
     CHECK(holds("install/", NW_UPDATER_PROGRAM NW_UPDATE_OLD, "old program") && there("install/", "portable.txt"));
@@ -354,6 +376,60 @@ static void test_update(void)
     nw_update_cleanup(install);
     CHECK(!there("install/", NW_UPDATER_PROGRAM NW_UPDATE_OLD) && !there("install/", "README.txt" NW_UPDATE_OLD));
     CHECK(!there("install/", NW_UPDATE_STAGE) && holds("install/", NW_UPDATER_PROGRAM, "new program"));
+    SDL_free(install);
+}
+
+static bool lost_fetch(void *user, const char *name, const char *to, uint64_t max, NwHttpProgress progress,
+                       void *progress_user)
+{
+    (void)name, (void)to, (void)max, (void)progress, (void)progress_user;
+    nw_paths_remove_tree(user);
+    return SDL_SetError("the app is gone");
+}
+
+#define GAME NW_UPDATER_APP_PROGRAM
+#define STAGE "apps/.Crash.app" NW_UPDATE_STAGE
+
+static void test_app(void)
+{
+    uint8_t seed[32] = { 9 }, secret[64], key[1][32];
+    char *install = path("apps/Crash.app/", "");
+    Release release = { "app-release/", 0 };
+    NwUpdaterConfig config = { .install = install, .from = "9.9.8", .to = "v9.9.9", .fetch = release_fetch,
+                               .fetch_user = &release, .keys = key, .key_count = 1 };
+    crypto_ed25519_key_pair(secret, key[0], seed);
+    put("apps/", "Crash.app/" GAME, "old program", 11);
+    put("apps/", "Crash.app/Contents/_CodeSignature/CodeResources", "old seal", 8);
+    put("apps/", "user/settings.toml", "x", 1);
+
+    release_make("app-release/", "9.9.9", "NuWorld", "not an app", secret);
+    CHECK(!nw_updater_apply(&config) && SDL_strstr(SDL_GetError(), "holds no " NW_UPDATER_APP));
+    CHECK(holds("apps/", "Crash.app/" GAME, "old program") && !there("", STAGE));
+
+    release_make("app-release/", "9.9.9", NW_UPDATER_APP "/" GAME, "new program", secret);
+    CHECK(nw_updater_apply(&config));
+    CHECK(holds("apps/", "Crash.app/" GAME, "new program") && !there("apps/", "Crash.app/Contents/_CodeSignature"));
+    CHECK(holds("", STAGE "/old/" GAME, "old program") && there("", STAGE "/" NW_UPDATE_JOURNAL));
+    CHECK(!there("apps/", NW_UPDATER_APP) && there("apps/", "user/settings.toml"));
+    nw_update_cleanup(install);
+    CHECK(!there("", STAGE) && holds("apps/", "Crash.app/" GAME, "new program"));
+
+    char *lost = path("apps/Lost.app", "");
+    put("apps/", "Lost.app/" GAME, "old program", 11);
+    SDL_free(install);
+    config.install = install = path("apps/Lost.app/", "");
+    config.fetch = lost_fetch;
+    config.fetch_user = lost;
+    CHECK(!nw_updater_apply(&config) && !there("apps/", "Lost.app") && there("apps/", ".Lost.app" NW_UPDATE_STAGE));
+    SDL_free(lost);
+    SDL_free(install);
+
+    install = path("apps/Crash.app/", "");
+    char *from = path("apps/missing.app", ""), *before = path("apps/before", "");
+    CHECK(!nw_updater_swap_app(from, install, before) && SDL_strstr(SDL_GetError(), "App Management"));
+    CHECK(holds("apps/", "Crash.app/" GAME, "new program") && !there("apps/", "before"));
+    SDL_free(from);
+    SDL_free(before);
     SDL_free(install);
 }
 
@@ -372,6 +448,7 @@ int main(int argc, char **argv)
     test_archives();
     test_swap();
     test_update();
+    test_app();
     SDL_free(base);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

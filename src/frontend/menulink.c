@@ -5,6 +5,7 @@
 #include "frontend/video.h"
 #include "menus/link.h"
 #include "platform/input.h"
+#include "platform/launcher.h"
 
 #define NW_MENULINK_SETTLE_MS 500
 #define NW_MENULINK_LISTEN_MS 5000
@@ -42,6 +43,7 @@ static void nw_menulink_facts(bool sizes)
     const NwMovement custom = f->custom;
     *f = *nw_video_facts(nw_menulink.view.s.window, sizes);
     f->play = nw_menulink.play;
+    f->launcher = nw_launcher_on();
     f->custom = custom;
     if (nw_link_open()) {
         f->listening = nw_menulink.listening;

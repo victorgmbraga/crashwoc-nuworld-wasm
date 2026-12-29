@@ -8,6 +8,11 @@
 #include "vfs/extract.h"
 
 #define NW_HELP_ISSUES "https://github.com/denzi-gh/crashwoc-nuworld/issues/new"
+#ifdef SDL_PLATFORM_ANDROID
+#define NW_HELP_DESKTOP false
+#else
+#define NW_HELP_DESKTOP true
+#endif
 
 static struct {
     SDL_Window *window;
@@ -21,7 +26,7 @@ static void nw_help_open(void *url)
         nw_log_warn(NW_LOG_APP, "help: cannot open %s: %s", (const char *)url, SDL_GetError());
         return;
     }
-    if (SDL_GetWindowFlags(nw_help.window) & SDL_WINDOW_FULLSCREEN) {
+    if (NW_HELP_DESKTOP && SDL_GetWindowFlags(nw_help.window) & SDL_WINDOW_FULLSCREEN) {
         SDL_MinimizeWindow(nw_help.window);
     }
 }
@@ -69,7 +74,7 @@ void nw_help_start(SDL_Window *window, const char *root)
 {
     nw_help.window = window;
     nw_help.root = root ? SDL_strdup(root) : NULL;
-    if (nw_help.root) {
+    if (NW_HELP_DESKTOP && nw_help.root) {
         nw_debug_action("Help", "Open data folder", SDL_SCANCODE_UNKNOWN, nw_help_open, nw_help.root);
     }
     nw_debug_action("Help", "Copy system info", SDL_SCANCODE_UNKNOWN, nw_help_info, NULL);

@@ -67,6 +67,7 @@ const NwSaveTime *nw_saves_time(int i);
 void nw_saves_write(struct game_s *slot);
 void nw_saves_delete(struct game_s *slot);
 void nw_saves_loaded(void);
+bool nw_saves_resume(int save);
 /* A frame of the result screen; 1 once it has been shown its time. */
 int nw_saves_shown(void);
 int nw_saves_ok(void);

@@ -456,7 +456,7 @@ static int nw_zbuffer = -2;
 /* -2 and -4 put the Z buffer behind the frame, which the port does not draw, so their draws go nowhere. */
 void NuRndrSetRTarget(struct rndrstream_s *stream, int target)
 {
-    NwSurf surf = { 0, 0, 0, false };
+    NwSurf surf = { 0 };
     int width = PS2_REZ_W, height = PS2_REZ_H;
     if (target > 0) {
         const struct nutexslot_s *e = &TexList[target - 1];

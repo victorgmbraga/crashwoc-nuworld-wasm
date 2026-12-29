@@ -29,6 +29,10 @@ typedef struct NwResolution {
 bool nw_display_set_mode(SDL_Window *window, NwWindowMode mode, NwResolution res);
 
 
+/* The mode after the window's own button changed fullscreen: exclusive has no button, only SDL leaves it. */
+NwWindowMode nw_display_toggled(NwWindowMode mode, bool full);
+
+
 const SDL_DisplayMode *nw_display_pick(SDL_DisplayMode *const *modes, int count, NwResolution res);
 
 

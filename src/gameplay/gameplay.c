@@ -11,11 +11,14 @@
 #include "gameplay/ground.h"
 #include "gameplay/jeep.h"
 #include "gameplay/monkeybars.h"
+#include "gameplay/nativemenu.h"
 #include "gameplay/previews.h"
 #include "gameplay/submarine.h"
 #include "port/game.h"
 #include "port/autosave.h"
 #include "port/saves.h"
+
+#define NW_GAMEPLAY_BACK_FRAMES 60
 
 NwProfile nw_profile;
 
@@ -70,8 +73,21 @@ void nw_deviation_off(const char *sw)
     nw_game_fatal(message);
 }
 
+static int nw_gameplay_back;
+
+void nw_gameplay_rest(void)
+{
+    nw_autosave_finish();
+    nw_gameplay_back = NW_GAMEPLAY_BACK_FRAMES;
+}
+
 void nw_gameplay_swap(void)
 {
+    if (nw_gameplay_back && (nw_native_pause() || nw_gameplay_back == 1)) {
+        nw_gameplay_back = 0;
+    } else if (nw_gameplay_back) {
+        nw_gameplay_back--;
+    }
     nw_profile_poll();
     nw_cheats_swap();
     nw_autosave_poll();

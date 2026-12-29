@@ -683,6 +683,29 @@ int main(int argc, char *argv[])
           SDL_strstr(text, "[mods.example]\nenabled = true\n") && SDL_strstr(text, "[audio]\n"));
     SDL_free(text);
 
+    NwSettings o;
+    nw_settings_defaults(&o);
+    CHECK(o.touch.size == 100 && o.touch.opacity == 50 && !o.touch.dpad && !o.touch.latch);
+    CHECK(nw_settings_save(&o, root));
+    text = file_text();
+    CHECK(text && SDL_strstr(text, "[touch]\nsize = 100\nopacity = 50\ndpad = false\nlatch = false\n") &&
+          !SDL_strstr(text, "actions"));
+    SDL_free(text);
+    o.touch.size = 150;
+    o.touch.latch = true;
+    o.touch.place[NW_TOUCH_ACTIONS] = (NwTouchPlace){ NW_TOUCH_CENTER, true, -120, 80, 130 };
+    o.touch.place[NW_TOUCH_START] = (NwTouchPlace){ NW_TOUCH_RIGHT, false, 9999, 9999, 200 };
+    CHECK(nw_settings_save(&o, root));
+    text = file_text();
+    CHECK(text && SDL_strstr(text, "actions = \"center -120 bottom 80 130\"\n") && !SDL_strstr(text, "stick = \""));
+    SDL_free(text);
+    NwSettings moved;
+    nw_settings_defaults(&moved);
+    CHECK(nw_settings_load(&moved, root) && nw_settings_equal(&o, &moved));
+    CHECK(read_text("[touch]\nsize = 20\nopacity = 0\nl1 = \"left 1\"\nr1 = \"auto\"\n", &moved));
+    CHECK(moved.touch.size == 60 && moved.touch.opacity == 10 && !moved.touch.place[NW_TOUCH_L1].size &&
+          !moved.touch.place[NW_TOUCH_R1].size);
+
     NwSettings h;
     nw_settings_defaults(&h);
     CHECK(h.hub_gem && nw_settings_save(&h, root));

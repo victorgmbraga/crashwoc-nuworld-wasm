@@ -28,6 +28,12 @@ int main(void)
     CHECK(nw_display_pick(modes, 5, (NwResolution){ 1600, 900 }) == NULL);
     CHECK(nw_display_pick(modes, 0, (NwResolution){ 2560, 1440 }) == NULL);
 
+    CHECK(nw_display_toggled(NW_WINDOW_WINDOWED, true) == NW_WINDOW_BORDERLESS);
+    CHECK(nw_display_toggled(NW_WINDOW_WINDOWED, false) == NW_WINDOW_WINDOWED);
+    CHECK(nw_display_toggled(NW_WINDOW_BORDERLESS, false) == NW_WINDOW_WINDOWED);
+    CHECK(nw_display_toggled(NW_WINDOW_BORDERLESS, true) == NW_WINDOW_BORDERLESS);
+    CHECK(nw_display_toggled(NW_WINDOW_FULLSCREEN, false) == NW_WINDOW_FULLSCREEN);
+
     if (failures) {
         fprintf(stderr, "display: %d checks failed\n", failures);
         return 1;

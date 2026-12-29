@@ -31,7 +31,7 @@ extern char *tON[6], *tOFF[6], *tSURROUND[6], *tLANGUAGE[6], *LanguageName[6];
 extern u8 temp_surround, temp_music_volume;
 extern s32 Level, TimeTrial, GameMode, Paused, pause_dir, PLAYERCOUNT, LivesLost;
 extern s32 new_mode, new_level, fadeval, editor_active, cutmovie, stick_bits, stick_bits_db, last_hub, boss_dead;
-extern s32 Hub;
+extern s32 Hub, Demo;
 extern u16 new_lev_flags;
 extern int cut_on;
 extern u64 LBIT;
@@ -191,6 +191,21 @@ bool nw_native_open(int screen, int arg)
         under = NW_MENU_PAUSE;
     }
     nw_native_begin(&Cursor, under, screen, arg);
+    return true;
+}
+
+bool nw_native_pause(void)
+{
+    if (pause_dir == 2) {
+        return false;
+    }
+    if (Paused != 0 || Demo != 0 || Level == NW_LEVEL_HUB || Cursor.menu != -1) {
+        return true;
+    }
+    if (!nw_native_may_pause()) {
+        return false;
+    }
+    PauseGame();
     return true;
 }
 

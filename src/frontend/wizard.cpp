@@ -9,21 +9,26 @@
 
 extern "C" {
 #include "frontend/import.h"
-#include "gfx/gl.h"
+#include "platform/androidupdate.h"
 #include "platform/log.h"
 #include "platform/paths.h"
 #include "vfs/extract.h"
-
-extern const unsigned char nw_beta_menu_png[];
-extern const size_t nw_beta_menu_png_size;
 }
 
+#ifdef SDL_PLATFORM_ANDROID
+#define NW_WIZARD_ANDROID true
+#define NW_WIZARD_FORMATS ".iso or .bin"
+#else
+#define NW_WIZARD_ANDROID false
+#define NW_WIZARD_FORMATS ".iso, or .bin with its .cue"
+#endif
 #define NW_WIZARD_RESCAN_MS 1000
 #define NW_WIZARD_MARGIN 16.0f /* around the window, unscaled */
-#define NW_WIZARD_FEEDBACK_URL "https://github.com/denzi-gh/crashwoc-nuworld/issues/new?template=0-beta_feedback.yml"
+#define NW_WIZARD_ISSUES_URL "https://github.com/denzi-gh/crashwoc-nuworld/issues/new/choose"
 #define NW_WIZARD_DISCORD_URL "https://discord.gg/kmCPpW4KvJ"
 
 typedef enum NwWizardPage {
+    NW_PAGE_TRUST,
     NW_PAGE_PICK,
     NW_PAGE_RUN,
     NW_PAGE_DONE,
@@ -45,9 +50,6 @@ struct NwWizard {
     Uint64 scanned;  /* SDL_GetTicks of the last scan, 0 = never */
     char notice[512];
     char error[NW_IMPORT_ERROR];
-    GLuint shot; /* 0 = not loaded */
-    int shot_w, shot_h;
-    bool zoom;
 };
 
 static const SDL_DialogFileFilter nw_wizard_filters[] = {
@@ -62,6 +64,9 @@ static const ImVec4 nw_wizard_bad(1.0f, 0.45f, 0.40f, 1.0f);
 static const char *nw_wizard_basename(const char *path)
 {
     const char *name = path;
+    if (SDL_strncmp(path, "content://", 10) == 0) {
+        return "Disc image";
+    }
     for (const char *p = path; *p; p++) {
         if (*p == '/' || *p == '\\') {
             name = p + 1;
@@ -90,12 +95,9 @@ static void SDLCALL nw_wizard_picked(void *user, const char *const *files, int f
 {
     SDL_Event e;
     (void)filter;
-    if (files && !files[0]) {
-        return; /* cancelled */
-    }
     SDL_zero(e);
     e.type = (Uint32)(uintptr_t)user;
-    e.user.data1 = files ? SDL_strdup(files[0]) : NULL;
+    e.user.data1 = files && files[0] ? SDL_strdup(files[0]) : NULL;
     e.user.data2 = files ? NULL : SDL_strdup(SDL_GetError());
     if (!SDL_PushEvent(&e)) {
         SDL_free(e.user.data1);
@@ -145,11 +147,6 @@ NwWizard *nw_wizard_create(SDL_Window *window, const char *root)
     return w;
 }
 
-void nw_wizard_restore(NwWizard *w)
-{
-    w->shot = 0;
-}
-
 void nw_wizard_destroy(NwWizard *w)
 {
     if (!w) {
@@ -157,9 +154,6 @@ void nw_wizard_destroy(NwWizard *w)
     }
     nw_import_free(w->job);
     nw_import_list_free(&w->list);
-    if (w->shot) {
-        glDeleteTextures(1, &w->shot);
-    }
     SDL_free(w->image);
     SDL_free(w->import_dir);
     SDL_free(w->root);
@@ -177,9 +171,8 @@ void nw_wizard_event(NwWizard *w, const SDL_Event *e)
         if (path && w->page == NW_PAGE_PICK) {
             nw_wizard_start(w, path);
         } else if (why) {
-            SDL_snprintf(w->notice, sizeof(w->notice),
-                         "No file dialog available (%s). Drop the image here or use the import folder.",
-                         why);
+            SDL_snprintf(w->notice, sizeof(w->notice), "No file dialog available (%s).%s", why,
+                         NW_WIZARD_ANDROID ? "" : " Drop the image here or use the import folder.");
         }
         SDL_free(path);
         SDL_free(why);
@@ -220,9 +213,8 @@ static void nw_wizard_align_right(const char *const *labels, int count)
     }
 }
 
-static NwWizardResult nw_wizard_pick(NwWizard *w)
+static void nw_wizard_folder(NwWizard *w)
 {
-    NwWizardResult result = NW_WIZARD_OPEN;
     Uint64 now = SDL_GetTicks();
     if (!w->scanned || now - w->scanned >= NW_WIZARD_RESCAN_MS) {
         nw_import_list_free(&w->list);
@@ -231,30 +223,6 @@ static NwWizardResult nw_wizard_pick(NwWizard *w)
         }
         w->scanned = now ? now : 1;
     }
-
-    nw_wizard_title("Welcome");
-    ImGui::TextWrapped("NuWorld needs a disc image of your own copy of the game:");
-    ImGui::BulletText("Crash Bandicoot: The Wrath of Cortex for PS2: PAL v1.03 or v2.01 Platinum (SLES-50386), USA "
-                      "v1.00 or v1.01 Greatest Hits (SLUS-20238)");
-    ImGui::BulletText(".iso, or .bin with its .cue");
-
-    if (w->had_disc) {
-        nw_wizard_wrapped(nw_wizard_ok, "A disc is already imported. It is only replaced if the new import works.");
-    }
-    if (w->notice[0]) {
-        nw_wizard_wrapped(nw_wizard_warn, w->notice);
-    }
-
-    nw_wizard_heading("Disc image");
-    ImGui::BeginDisabled(!w->dialog_event);
-    if (ImGui::Button("Choose file...")) {
-        SDL_ShowOpenFileDialog(nw_wizard_picked, (void *)(uintptr_t)w->dialog_event, w->window, nw_wizard_filters,
-                               (int)SDL_arraysize(nw_wizard_filters), NULL, false);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("or drop it here");
 
     nw_wizard_heading("Import folder");
     ImGui::TextWrapped("Or copy it into this folder and pick it below (Steam Deck: use Desktop Mode).");
@@ -293,12 +261,61 @@ static NwWizardResult nw_wizard_pick(NwWizard *w)
         }
         ImGui::EndTable();
     }
+}
+
+static void nw_wizard_trust(NwWizard *w)
+{
+    nw_wizard_title("Allow updates");
+    ImGui::TextWrapped("Trust NuWorld as a source in Android's settings, so it can install its updates.");
+    ImGui::Spacing();
+    static const char *const buttons[] = { "Open settings", "Not now" };
+    nw_wizard_align_right(buttons, 2);
+    const bool opened = !ImGui::Button("Open settings") || nw_android_update_trust();
+    ImGui::SameLine();
+    if (ImGui::Button("Not now") || !opened) {
+        w->page = NW_PAGE_PICK;
+    }
+}
+
+static NwWizardResult nw_wizard_pick(NwWizard *w)
+{
+    NwWizardResult result = NW_WIZARD_OPEN;
+    nw_wizard_title("Welcome");
+    ImGui::TextWrapped("NuWorld needs a disc image of your own copy of the game:");
+    ImGui::Bullet();
+    ImGui::TextWrapped("Crash Bandicoot: The Wrath of Cortex for PS2: PAL v1.03 or v2.01 Platinum (SLES-50386), USA "
+                       "v1.00 or v1.01 Greatest Hits (SLUS-20238)");
+    ImGui::BulletText(NW_WIZARD_FORMATS);
+
+    if (w->had_disc) {
+        nw_wizard_wrapped(nw_wizard_ok, "A disc is already imported. It is only replaced if the new import works.");
+    }
+    if (w->notice[0]) {
+        nw_wizard_wrapped(nw_wizard_warn, w->notice);
+    }
+
+    nw_wizard_heading("Disc image");
+    ImGui::BeginDisabled(!w->dialog_event);
+    if (ImGui::Button("Choose file...")) {
+        SDL_ShowOpenFileDialog(nw_wizard_picked, (void *)(uintptr_t)w->dialog_event, w->window, nw_wizard_filters,
+                               (int)SDL_arraysize(nw_wizard_filters), NULL, false);
+    }
+    ImGui::EndDisabled();
+    if (!NW_WIZARD_ANDROID) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("or drop it here");
+
+        nw_wizard_folder(w);
+    }
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    ImGui::TextWrapped("Data folder: %s", w->root);
-    ImGui::PopStyleColor();
+    if (!NW_WIZARD_ANDROID) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        ImGui::TextWrapped("Data folder: %s", w->root);
+        ImGui::PopStyleColor();
+    }
     static const char *const both[] = { "Start game", "Quit" }, *const quit[] = { "Quit" };
     nw_wizard_align_right(w->had_disc ? both : quit, w->had_disc ? 2 : 1);
     if (w->had_disc) {
@@ -353,136 +370,54 @@ static void nw_wizard_run(NwWizard *w)
     }
 }
 
-static void nw_wizard_done(NwWizard *w)
+static NwWizardResult nw_wizard_done(NwWizard *w)
 {
     char matches[64];
     SDL_snprintf(matches, sizeof(matches), "Every file matches %s", w->imported ? w->imported->name : "the disc");
     nw_wizard_title("Disc imported");
     nw_wizard_wrapped(nw_wizard_ok, matches);
-    ImGui::TextWrapped("The game files are in %s" NW_DISC_DIR ". You will not need the disc image again, you can delete it if you want!",
-                       w->root);
+    if (NW_WIZARD_ANDROID) {
+        ImGui::TextWrapped("You will not need the disc image again, you can delete it if you want!");
+    } else {
+        ImGui::TextWrapped("The game files are in %s" NW_DISC_DIR ". You will not need the disc image again, you can delete it if you want!",
+                           w->root);
+    }
     ImGui::Spacing();
-    static const char *const next[] = { "Continue" };
+    static const char *const next[] = { NW_WIZARD_ANDROID ? "Start game" : "Continue" };
     nw_wizard_align_right(next, 1);
-    if (ImGui::Button("Continue")) {
+    if (ImGui::Button(next[0])) {
+        if (NW_WIZARD_ANDROID) {
+            return NW_WIZARD_CLOSED;
+        }
         w->page = NW_PAGE_WELCOME;
     }
+    return NW_WIZARD_OPEN;
 }
 
-static void nw_wizard_load_shot(NwWizard *w)
+static NwWizardResult nw_wizard_welcome(void)
 {
-    SDL_IOStream *io = SDL_IOFromConstMem(nw_beta_menu_png, nw_beta_menu_png_size);
-    SDL_Surface *png = io ? SDL_LoadPNG_IO(io, true) : NULL;
-    SDL_Surface *rgba = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_RGBA32) : NULL;
-    SDL_DestroySurface(png);
-    if (!rgba || rgba->pitch != rgba->w * 4) {
-        nw_log_warn(NW_LOG_APP, "wizard: screenshot: %s", SDL_GetError());
-        SDL_DestroySurface(rgba);
-        return;
-    }
-    glGenTextures(1, &w->shot);
-    glBindTexture(GL_TEXTURE_2D, w->shot);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rgba->w, rgba->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba->pixels);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    w->shot_w = rgba->w;
-    w->shot_h = rgba->h;
-    SDL_DestroySurface(rgba);
-}
+    nw_wizard_title("Welcome to NuWorld");
 
-static NwWizardResult nw_wizard_welcome(NwWizard *w)
-{
-    nw_wizard_title("Welcome to the NuWorld BETA");
-    ImGui::TextWrapped("Thanks for testing! This beta has one goal: fine-tuning N. Hanced Movement, NuWorld's reworked "
-                       "movement for Crash, Coco and the vehicles.");
+    nw_wizard_heading("Settings");
+    ImGui::Bullet();
+    ImGui::TextWrapped("Video, audio, controls and gameplay are in the pause menu under Options.");
+    ImGui::Bullet();
+    ImGui::TextWrapped("F1 opens N. Hanced Movement, saves and help.");
 
-    nw_wizard_heading("Debug menu");
-    ImGui::Bullet();
-    ImGui::TextWrapped("Press F1 at any time to open the debug menu. Under Settings and Gameplay you also find video, "
-                       "audio, controls and camera, so you can set NuWorld up the way you like.");
-    ImGui::Bullet();
-    ImGui::TextWrapped("The debug menu is only for the beta. The first release will have native menus.");
-    ImGui::Bullet();
-    ImGui::TextWrapped("Under N. Hanced Movement you can change the parameters of Crash, Coco and every vehicle. Each "
-                       "one also has its own key, shown next to it in the menu.");
-    ImGui::Bullet();
-    ImGui::TextWrapped("Retail and N. Hanced at the top of a panel switch between the original movement and the "
-                       "beta's defaults. Changes are saved automatically.");
-
-    if (!w->shot && w->shot_w >= 0) {
-        nw_wizard_load_shot(w);
-        if (!w->shot) {
-            w->shot_w = -1; /* failed, do not retry every frame */
-        }
-    }
-    ImGui::Spacing();
-    if (w->shot) {
-        const ImGuiStyle &style = ImGui::GetStyle();
-        float limit = ImGui::GetMainViewport()->WorkSize.y - 2.0f * NW_WIZARD_MARGIN * style.FontScaleDpi;
-        float footer = ImGui::GetFrameHeight() + style.ItemSpacing.y * 3.0f + style.WindowPadding.y;
-        float most = SDL_max(limit - ImGui::GetCursorPosY() - footer, 1.0f);
-        float width = ImGui::GetContentRegionAvail().x * 0.6f;
-        float height = width * (float)w->shot_h / (float)w->shot_w;
-        if (height > most) {
-            width = most * (float)w->shot_w / (float)w->shot_h;
-            height = most;
-        }
-        ImGui::Image((ImTextureID)w->shot, ImVec2(width, height));
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            ImGui::SetTooltip("Click to enlarge");
-        }
-        if (ImGui::IsItemClicked()) {
-            w->zoom = true;
-        }
-        ImGui::SameLine(0.0f, style.ItemSpacing.x * 3.0f);
-    }
-
-    ImGui::BeginGroup();
-    nw_wizard_heading("Feedback");
-    ImGui::TextWrapped("Something not working, or a parameter you would like to have? Create an issue on GitHub with "
-                       "the Beta Feedback template, or start a thread on the Discord server.");
-    if (ImGui::Button("Beta Feedback on GitHub")) {
-        SDL_OpenURL(NW_WIZARD_FEEDBACK_URL);
+    nw_wizard_heading("Support");
+    ImGui::TextWrapped("Report bugs on GitHub. Updates are posted on Discord.");
+    if (ImGui::Button("Report a bug")) {
+        SDL_OpenURL(NW_WIZARD_ISSUES_URL);
     }
     ImGui::SameLine();
     if (ImGui::Button("Discord")) {
         SDL_OpenURL(NW_WIZARD_DISCORD_URL);
     }
-    ImGui::EndGroup();
 
     ImGui::Spacing();
     static const char *const start[] = { "Start game" };
     nw_wizard_align_right(start, 1);
     return ImGui::Button("Start game") ? NW_WIZARD_CLOSED : NW_WIZARD_OPEN;
-}
-
-static void nw_wizard_zoom(NwWizard *w)
-{
-    const ImGuiViewport *vp = ImGui::GetMainViewport();
-    float scale = SDL_min(vp->WorkSize.x / (float)w->shot_w, vp->WorkSize.y / (float)w->shot_h);
-    ImVec2 size((float)w->shot_w * scale, (float)w->shot_h * scale);
-    ImGui::SetNextWindowPos(vp->WorkPos);
-    ImGui::SetNextWindowSize(vp->WorkSize);
-    ImGui::SetNextWindowFocus();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.85f));
-    ImGui::Begin("##zoom", NULL,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::SetCursorPos(ImVec2((vp->WorkSize.x - size.x) * 0.5f, (vp->WorkSize.y - size.y) * 0.5f));
-    ImGui::Image((ImTextureID)w->shot, size);
-    if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        w->zoom = false;
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        w->zoom = false;
-    }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
 }
 
 static void nw_wizard_failed(NwWizard *w)
@@ -511,8 +446,7 @@ NwWizardResult nw_wizard_draw(NwWizard *w)
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     float scale = ImGui::GetStyle().FontScaleDpi;
     float margin = NW_WIZARD_MARGIN * scale;
-    float wide = w->page == NW_PAGE_WELCOME ? 960.0f : 760.0f; /* room for the screenshot */
-    float width = SDL_max(SDL_min(vp->WorkSize.x - 2.0f * margin, wide * scale), 240.0f);
+    float width = SDL_max(SDL_min(vp->WorkSize.x - 2.0f * margin, 760.0f * scale), 240.0f);
     float height = SDL_max(vp->WorkSize.y - 2.0f * margin, 120.0f);
 
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -522,7 +456,13 @@ NwWizardResult nw_wizard_draw(NwWizard *w)
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::TextDisabled(NW_APP_NAME " - first-time setup");
+    if (w->page == NW_PAGE_TRUST && nw_android_update_trusted()) {
+        w->page = NW_PAGE_PICK;
+    }
     switch (w->page) {
+    case NW_PAGE_TRUST:
+        nw_wizard_trust(w);
+        break;
     case NW_PAGE_PICK:
         result = nw_wizard_pick(w);
         break;
@@ -530,18 +470,15 @@ NwWizardResult nw_wizard_draw(NwWizard *w)
         nw_wizard_run(w);
         break;
     case NW_PAGE_DONE:
-        nw_wizard_done(w);
+        result = nw_wizard_done(w);
         break;
     case NW_PAGE_FAILED:
         nw_wizard_failed(w);
         break;
     case NW_PAGE_WELCOME:
-        result = nw_wizard_welcome(w);
+        result = nw_wizard_welcome();
         break;
     }
     ImGui::End();
-    if (w->zoom && w->shot) {
-        nw_wizard_zoom(w);
-    }
     return result;
 }
